@@ -4,7 +4,7 @@ Pauses come straight from the compositor (ext-idle-notify-v1), so nothing that k
 the screen awake (caffeine, systemd-inhibit, a browser tab) can hide them.
 Only the app and the site's domain are stored: never titles, addresses or keys.
 """
-import fcntl, glob, json, os, re, select, shutil, signal, socket, sqlite3, struct, sys, tempfile, time
+import collections, fcntl, glob, json, os, re, select, shutil, signal, socket, sqlite3, struct, sys, tempfile, time
 from urllib.parse import quote, urlsplit
 
 DATA = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'atdesk')
@@ -52,9 +52,9 @@ def web_app(app):
 
 
 def query(path, page, ending):
-    """(time, address) of the last visit with that title, or else with that ending."""
+    """(same title, time, address) of the last visit with that title, or else with that ending."""
     firefox = path.endswith('places.sqlite')
-    table, when = ('moz_places', 'last_visit_date') if firefox else ('urls', 'last_visit_time')
+    table, when, epoch = ('moz_places', 'last_visit_date', 0) if firefox else ('urls', 'last_visit_time', 11644473600)
     with tempfile.TemporaryDirectory(dir=os.environ.get('XDG_RUNTIME_DIR')) as tmp:
         if os.path.exists(path + '-wal'):      # recent visits are in the side file: read a copy of both
             for suffix in ('', '-wal'):
@@ -67,18 +67,18 @@ def query(path, page, ending):
                 row = text and db.execute(f"SELECT {when}, url FROM {table} WHERE {test} AND {when} IS NOT NULL "
                                           f"AND url LIKE 'http%' ORDER BY {when} DESC LIMIT 1", (text,)).fetchone()
                 if row:
-                    return row
+                    return text is page, row[0] / 1e6 - epoch, row[1]
         finally:
             db.close()
 
 
 def find_site(app, title, home=os.path.expanduser('~')):
-    """The domain behind a window title, from the browser's own history. None if it is not there."""
-    page, _, name = re.sub(r'^\(\d+\+?\) ', '', title).rpartition(' - ')
+    """The domain behind a window title, from the browser's own history, and when that very page was visited."""
+    page = re.sub(r'^\(\d+\+?\) ', '', title).rpartition(' - ')[0]
     if ' — ' in title:                         # Firefox and its family
-        page, _, name = title.rpartition(' — ')
-    if not page or re.search(r'private|incognito', name, re.I):
-        return None
+        page = title.rpartition(' — ')[0]
+    if not page:
+        return None, 0
     ending = re.split(r'\s[-–—|·]\s', page)[-1]
     found = []
     for folder in BROWSERS[browser(app)]:
@@ -89,7 +89,8 @@ def find_site(app, title, home=os.path.expanduser('~')):
                 except (sqlite3.Error, OSError):
                     pass                       # half-written: the next beat tries again
     found = [f for f in found if f]
-    return (urlsplit(max(found)[1]).hostname or '').removeprefix('www.') or None if found else None
+    same, visited, url = max(found, default=(False, 0, ''))
+    return (urlsplit(url).hostname or '').removeprefix('www.') or None, visited if same else 0
 
 
 # --- recording -----------------------------------------------------------
@@ -98,6 +99,8 @@ class Recorder:
     def __init__(self, db, find=find_site):
         self.db, self.find = db, find
         self.app, self.title, self.row, self.beat = None, '', None, None
+        self.window, self.since, self.shown = None, 0, 0   # since when that window is in front, and that title
+        self.normal = set()                    # windows known not to be private
         self.off, self.pending = set(), {}     # why nobody counts as present; rows whose site is unknown yet
 
     def open(self, t):
@@ -107,7 +110,7 @@ class Recorder:
         self.row = self.db.execute('INSERT INTO spans (start, stop, app, site) VALUES (?, ?, ?, ?)',
                                    (int(t), int(t), self.app, site)).lastrowid
         if browser(self.app) and not site:
-            self.pending[self.row] = (int(t), self.app, self.title)
+            self.pending[self.row] = (int(t), self.app, self.title, self.window, max(self.since, self.shown - 10), self.shown + 2)
 
     def close(self, t):
         """Ends the current span at t, which may be in the past."""
@@ -118,11 +121,13 @@ class Recorder:
         self.db.execute('UPDATE spans SET stop = ? WHERE start > ? AND (stop > ? OR id = ?)', (t, recent, t, row))
         self.db.execute('DELETE FROM spans WHERE start > ? AND stop <= start', (recent,))
 
-    def focus(self, t, app, title):
-        title = title if browser(app) and not web_app(app) else ''  # the rest are noise, and private
-        if (app, title) != (self.app, self.title):
+    def focus(self, t, app, title, window=None):
+        if not browser(app) or web_app(app):
+            title, window = '', None           # the rest are noise, and private
+        if (app, title, window) != (self.app, self.title, self.window):
             self.close(t)
-            self.app, self.title = app, title
+            self.since = self.since if window == self.window else t
+            self.app, self.title, self.window, self.shown = app, title, window, t
             self.open(t)
 
     def leave(self, why, t):
@@ -143,10 +148,16 @@ class Recorder:
         self.name_sites(t)
 
     def name_sites(self, t):
-        for row, (start, app, title) in list(self.pending.items()):
+        """A private window can look just like the others, but its pages never reach the history. So a window
+        gives no sites until a page opened in it, while it was in front, is in the history at that moment."""
+        for row, (start, app, title, window, early, late) in list(self.pending.items()):
             if t - start < 15:                 # browsers take some seconds to write their history
                 continue
-            site = self.find(app, title)
+            site, visited = self.find(app, title)
+            if early <= visited <= late:
+                self.normal.add(window)
+            if window not in self.normal:
+                site = None
             if site is None and t - start < 3 * BEAT:
                 continue
             del self.pending[row]
@@ -225,6 +236,7 @@ class Hyprland:
             now = json.loads(b''.join(iter(lambda: ask.recv(65536), b'')) or b'{}')
         self.app, self.title = now.get('class', ''), now.get('title', '')
         self.window = now.get('address', '').removeprefix('0x')
+        self.closed = collections.Counter()    # a new window can get the address of a closed one
 
     def changes(self):
         chunk = self.sock.recv(65536)
@@ -234,16 +246,22 @@ class Hyprland:
         for line in lines:
             kind, _, value = line.decode(errors='replace').partition('>>')
             first, _, rest = value.partition(',')
-            if kind == 'activewindow':
+            if kind == 'activewindow':         # activewindowv2 comes right behind, with the address
                 self.app, self.title = first, rest
+                continue
             elif kind == 'activewindowv2':
                 self.window = first
+            elif kind == 'closewindow':
+                self.closed[first] += 1
                 continue
             elif kind == 'windowtitlev2' and first == self.window:
                 self.title = rest
             else:
                 continue
-            yield self.app, self.title
+            yield self.now()
+
+    def now(self):
+        return self.app, self.title, (self.window, self.closed[self.window])
 
 
 def recording():
@@ -270,7 +288,7 @@ def run():
     # shortcut: apps only on Hyprland, elsewhere just the time; add a class like Hyprland per desktop
     windows = Hyprland() if 'HYPRLAND_INSTANCE_SIGNATURE' in os.environ else None
     if windows:
-        recorder.focus(time.time(), windows.app, windows.title)
+        recorder.focus(time.time(), *windows.now())
     recorder.open(time.time())
     recorder.tick(time.time())
     try:
@@ -289,7 +307,7 @@ def run():
                     else:
                         recorder.back('idle' if event == 'active' else 'locked', now)
             if windows and windows.sock in ready:
-                for app, title in windows.changes():
-                    recorder.focus(now, app, title)
+                for window in windows.changes():
+                    recorder.focus(now, *window)
     finally:
         recorder.close(time.time())

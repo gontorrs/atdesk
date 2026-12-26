@@ -1,17 +1,18 @@
 #!/usr/bin/python3
 """Tests: /usr/bin/python3 test_atdesk.py"""
-import os, sqlite3, tempfile
+import os, socket, sqlite3, tempfile
 from datetime import date, datetime, timedelta
 import atdesk as u, watch as w
 
 T = int(datetime(2026, 11, 10, 10).timestamp())
 
 
-def recorder(find=lambda app, title: title.split()[0].lower() + '.com'):
+def recorder(find=lambda app, title: (title.split()[0].lower() + '.com', 0)):
     r = w.Recorder(w.prepare(sqlite3.connect(':memory:', isolation_level=None)), find)
     r.rows = lambda: [((a - T) // 60, (z - T) // 60, app, site) for a, z, app, site in
                       r.db.execute('SELECT start, stop, app, site FROM spans ORDER BY start')]
     r.at = lambda m: r.tick(T + m * 60)
+    r.normal.add(None)
     return r
 
 
@@ -56,7 +57,7 @@ r.at(0)
 r.focus(T, 'kitty', '')
 r.at(1), r.at(2)
 assert r.rows() == [(0, 2, 'kitty', None)], r.rows()
-r = recorder(find=lambda *_: None)
+r = recorder(find=lambda *_: (None, 0))
 r.focus(T, 'firefox', 'Private thing — Mozilla Firefox')
 for m in range(5):
     r.at(m)
@@ -65,6 +66,27 @@ r = recorder()
 r.focus(T, 'brave-web.whatsapp.com__-Default', '(3) WhatsApp')
 r.at(0), r.at(1)
 assert r.rows() == [(0, 1, 'brave-web.whatsapp.com__-Default', 'web.whatsapp.com')]
+
+# private windows look like the others: a window gives sites only once its own pages reach the history
+visits = {'Github': T - 5, 'Youtube': T + 65}
+r = recorder(find=lambda app, title: (title.lower() + '.com', visits[title]))
+r.focus(T, 'brave-browser', 'Github', 'private')            # visited before, in another window
+r.at(0), r.at(1)
+r.focus(T + 62, 'brave-browser', 'Github', 'normal')
+r.focus(T + 66, 'brave-browser', 'Youtube', 'normal')       # visited here and now: the window is normal
+r.focus(T + 120, 'brave-browser', 'Youtube', 'private')     # same title, but not visited from here
+for m in range(2, 9):
+    r.at(m)
+assert r.normal == {None, 'normal'}
+assert [(app, site) for *_, app, site in r.rows()] == [('brave-browser', s) for s in ('', 'github.com', 'youtube.com', '')], r.rows()
+
+# a window with the address of a closed one is another window
+h, (h.sock, far) = object.__new__(w.Hyprland), socket.socketpair()
+h.data, h.app, h.title, h.window, h.closed = b'', '', '', '', w.collections.Counter()
+far.sendall(b'activewindow>>brave-browser,One, two\nactivewindowv2>>a1\nwindowtitlev2>>b2,Other\nwindowtitlev2>>a1,Three\n'
+            b'closewindow>>a1\nactivewindow>>brave-browser,Four\nactivewindowv2>>a1\n')
+assert list(h.changes()) == [('brave-browser', 'One, two', ('a1', 0)), ('brave-browser', 'Three', ('a1', 0)),
+                             ('brave-browser', 'Four', ('a1', 1))]
 
 # the site behind a title, from each kind of history
 assert [w.browser(a) for a in ('brave-browser', 'google-chrome', 'Opera', 'org.mozilla.firefox', 'app.zen_browser.zen',
@@ -92,14 +114,15 @@ with tempfile.TemporaryDirectory() as home:
             keep.append(db)
     for app, end in (('brave-browser', ' - Brave'), ('google-chrome', ' - Google Chrome'), ('opera', ' - Opera'),
                      ('firefox', ' — Mozilla Firefox')):
-        site = lambda title: w.find_site(app, title + end, home)
+        site = lambda title: w.find_site(app, title + end, home)[0]
         assert site('My notes') == 'notes.example', app
         assert site('(2) A song - YouTube' if app != 'firefox' else 'A song - YouTube') == 'youtube.com', app
         assert site('Never seen before - YouTube') == 'youtube.com', app
         assert site('Settings') is None and site('Unknown') is None and site('100% off') == '100pc.example', app
-    assert w.find_site('brave-browser', 'My notes - Brave (Private)', home) is None
-    assert w.find_site('firefox', 'My notes — Mozilla Firefox Private Browsing', home) is None
-    assert w.find_site('vivaldi-stable', 'My notes - Vivaldi', home) is None
+        # the time of the visit is only given for that very page, in seconds since 1970
+        assert w.find_site(app, 'My notes' + end, home)[1] == 9 / 1e6 - (0 if app == 'firefox' else 11644473600)
+        assert w.find_site(app, 'Never seen before - YouTube' + end, home)[1] == 0
+    assert w.find_site('vivaldi-stable', 'My notes - Vivaldi', home) == w.find_site('firefox', 'Zen', home) == (None, 0)
 
 # spans of different apps are one stretch of time, and past time without an app is kept
 db = w.prepare(sqlite3.connect(':memory:'))

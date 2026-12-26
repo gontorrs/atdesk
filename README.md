@@ -56,8 +56,13 @@ A video playing in front of you is not a pause, if the player tells the composit
 ## Sites
 
 The browser only gives the title of the tab, so the site is looked up in the browser's own
-history. Private windows are never looked up: they count as "Other", like any title that
-is not in the history.
+history. A title that is not there counts as "Other".
+
+In a private window only the browser is recorded, never the page. Chromium and Brave give
+those windows the same title as the others, so the title is not trusted: a window gives
+sites only after a page opened in it reaches the history at that very moment, which private
+windows never do. The price is that a browser that has just been opened counts as "Other"
+until you open the first page in it.
 
 | Browser | |
 |---|---|
