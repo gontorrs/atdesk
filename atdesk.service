@@ -1,0 +1,12 @@
+[Unit]
+Description=atdesk: time at the computer, by app and site
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/atdesk watch
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

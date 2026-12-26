@@ -1,0 +1,219 @@
+#!/usr/bin/python3
+"""Tests: /usr/bin/python3 test_atdesk.py"""
+import os, sqlite3, tempfile
+from datetime import date, datetime, timedelta
+import atdesk as u, watch as w
+
+T = int(datetime(2026, 11, 10, 10).timestamp())
+
+
+def recorder(find=lambda app, title: title.split()[0].lower() + '.com'):
+    r = w.Recorder(w.prepare(sqlite3.connect(':memory:', isolation_level=None)), find)
+    r.rows = lambda: [((a - T) // 60, (z - T) // 60, app, site) for a, z, app, site in
+                      r.db.execute('SELECT start, stop, app, site FROM spans ORDER BY start')]
+    r.at = lambda m: r.tick(T + m * 60)
+    return r
+
+
+# a pause is taken off from the last input, even if other windows came to the front meanwhile
+r = recorder()
+r.focus(T, 'kitty', 'secret title')
+r.at(0)
+r.focus(T + 28 * 60, 'code', '')
+r.focus(T + 32 * 60, 'kitty', '')
+r.leave('idle', T + 30 * 60)
+r.focus(T + 50 * 60, 'code', '')
+assert r.rows() == [(0, 28, 'kitty', None), (28, 30, 'code', None)]
+# locked AND idle: nothing counts until both are over
+r.leave('locked', T + 55 * 60)
+r.back('idle', T + 60 * 60)
+assert len(r.rows()) == 2
+r.back('locked', T + 61 * 60)
+r.close(T + 70 * 60)
+assert r.rows()[2:] == [(61, 70, 'code', None)]
+
+# suspended: the hole does not count
+r = recorder()
+r.focus(T, 'kitty', '')
+for m in (0, 1, 2, 60, 61):
+    r.at(m)
+r.close(T + 62 * 60)
+assert r.rows() == [(0, 2, 'kitty', None), (60, 62, 'kitty', None)]
+
+# sites: pages of one site in a row make one span; a deleted row never lends its site to another app
+r = recorder()
+r.focus(T, 'brave-browser', 'Github issue - Brave')
+r.at(0)
+r.focus(T + 60, 'brave-browser', 'Github pull - Brave')
+r.at(1), r.at(2)
+r.focus(T + 180, 'brave-browser', 'Youtube - Brave')
+r.at(3), r.at(4)
+r.close(T + 300)
+assert r.rows() == [(0, 3, 'brave-browser', 'github.com'), (3, 5, 'brave-browser', 'youtube.com')], r.rows()
+r = recorder()
+r.focus(T, 'brave-browser', 'Github - Brave')
+r.at(0)
+r.focus(T, 'kitty', '')
+r.at(1), r.at(2)
+assert r.rows() == [(0, 2, 'kitty', None)], r.rows()
+r = recorder(find=lambda *_: None)
+r.focus(T, 'firefox', 'Private thing — Mozilla Firefox')
+for m in range(5):
+    r.at(m)
+assert r.rows() == [(0, 4, 'firefox', '')]
+r = recorder()
+r.focus(T, 'brave-web.whatsapp.com__-Default', '(3) WhatsApp')
+r.at(0), r.at(1)
+assert r.rows() == [(0, 1, 'brave-web.whatsapp.com__-Default', 'web.whatsapp.com')]
+
+# the site behind a title, from each kind of history
+assert [w.browser(a) for a in ('brave-browser', 'google-chrome', 'Opera', 'org.mozilla.firefox', 'app.zen_browser.zen',
+                               'zenity', 'kitty', '', None)] == ['brave', 'chrome', 'opera', 'firefox', 'zen'] + [None] * 4
+with tempfile.TemporaryDirectory() as home:
+    keep = []
+    for folder, table, when, wal in (
+            ('.config/BraveSoftware/Brave-Browser/Default/History', 'urls', 'last_visit_time', False),
+            ('.config/google-chrome/Profile 1/History', 'urls', 'last_visit_time', True),
+            ('.config/opera/History', 'urls', 'last_visit_time', False),
+            ('.mozilla/firefox/ab.default/places.sqlite', 'moz_places', 'last_visit_date', True)):
+        path = os.path.join(home, folder)
+        os.makedirs(os.path.dirname(path))
+        db = sqlite3.connect(path, isolation_level=None)
+        if wal:
+            db.execute('PRAGMA journal_mode=WAL')
+            keep.append(db)
+        db.execute(f'CREATE TABLE {table} (url TEXT, title TEXT, {when} INTEGER)')
+        db.executemany(f'INSERT INTO {table} VALUES (?, ?, ?)', [
+            ('https://old.example.org/', 'My notes', 1), ('https://www.notes.example/x', 'My notes', 9),
+            ('https://www.youtube.com/watch', 'A song - YouTube', 5), ('chrome://settings', 'Settings', 7),
+            ('https://100pc.example/', '100% off', 4)])
+        if not wal:
+            db.execute('BEGIN EXCLUSIVE')      # like an open browser
+            keep.append(db)
+    for app, end in (('brave-browser', ' - Brave'), ('google-chrome', ' - Google Chrome'), ('opera', ' - Opera'),
+                     ('firefox', ' — Mozilla Firefox')):
+        site = lambda title: w.find_site(app, title + end, home)
+        assert site('My notes') == 'notes.example', app
+        assert site('(2) A song - YouTube' if app != 'firefox' else 'A song - YouTube') == 'youtube.com', app
+        assert site('Never seen before - YouTube') == 'youtube.com', app
+        assert site('Settings') is None and site('Unknown') is None and site('100% off') == '100pc.example', app
+    assert w.find_site('brave-browser', 'My notes - Brave (Private)', home) is None
+    assert w.find_site('firefox', 'My notes — Mozilla Firefox Private Browsing', home) is None
+    assert w.find_site('vivaldi-stable', 'My notes - Vivaldi', home) is None
+
+# spans of different apps are one stretch of time, and past time without an app is kept
+db = w.prepare(sqlite3.connect(':memory:'))
+db.executemany('INSERT INTO spans (start, stop, app, site) VALUES (?, ?, ?, ?)', [
+    (T - 86400, T - 86000, None, None), (T, T + 600, 'kitty', None), (T + 600, T + 1500, 'brave-browser', 'github.com'),
+    (T + 1500, T + 1800, 'firefox', ''), (T + 5000, T + 5030, 'kitty', None)])
+assert u.load(db) == [[T - 86400, T - 86000], [T, T + 1800]] and u.START == date(2026, 11, 9)
+apps, sites, inside = u.used(db, [date(2026, 11, 10)])
+assert apps == [('Brave', 900), ('Kitty', 630), ('Firefox', 300)], apps
+assert sites == [('github.com', 900), (u.tr('Other'), 300)], sites
+assert inside == {'Brave': [('github.com', 900)], 'Firefox': [(u.tr('Other'), 300)]}, inside
+
+# clicking: a browser row opens its sites, a site row gives its address, anything else nothing
+assert [u.address(s) for s in ('github.com', '192.168.1.5', 'localhost', 'Other', 'a.b;rm')] == [
+    'https://github.com', 'http://192.168.1.5', '', '', '']
+groups = ([('Brave', 900), ('Kitty', 600)], [('github.com', 700)], {'Brave': [('github.com', 700), ('localhost', 20)]})
+for opened, found in (((), ['open:Brave', '', '', '']), (('Brave',), ['open:Brave', 'https://github.com', '', ''])):
+    text = '\r\n'.join(u.lists(groups, 100, 10, 20, opened))
+    assert [u.link_at(text, 12, y) for y in (2, 3, 4, 5)] == found, opened
+    assert u.link_at(text, 60, 2) == 'https://github.com' and u.link_at(text, 12, 1) == u.link_at(text, 12, 99) == ''
+    assert ('github.com' in u.plain(text.split('\r\n')[2])) == bool(opened)
+    rows = u.links(text)       # with the keyboard: the left column first, and choosing one changes no text
+    assert [r[2] for r in rows] == [f for f in found if f] + ['https://github.com']
+    for row in rows:
+        marked = u.highlight(text, row)
+        assert marked != text and u.plain(marked) == u.plain(text) and [r[2] for r in u.links(marked)] == [r[2] for r in rows]
+assert [u.nice(a) for a in ('com.microsoft.VSCode', 'google-chrome', 'org.mozilla.Thunderbird', '')] == [
+    'VSCode', 'Google Chrome', 'Thunderbird', u.tr('No window')]
+
+# a late night counts on its own day, and the clock change does not break the split
+d = date(2026, 11, 10)
+night = [(datetime(2026, 11, 10, 23).timestamp(), datetime(2026, 11, 11, 6).timestamp())]
+assert {k: u.total(v) / 3600 for k, v in u.split_days(night).items()} == {d: 6, d + timedelta(1): 1}
+dst = [[int(datetime(2026, 10, 25, 0).timestamp()), int(datetime(2026, 10, 25, 5).timestamp())]]
+assert sum(u.by_hour(dst)) == u.total(dst)
+# the hour a day starts can change without losing time, and a wrong setting falls back to 5
+for hour in range(7):
+    u.configure({'day_start': hour})
+    split = u.split_days(night)
+    assert sum(map(u.total, split.values())) == 7 * 3600 and u.total(split[d]) == (1 + hour) * 3600
+for wrong in ({'day_start': 'x', 'clock': 7, 'date': None, 'excluded': 'Kitty'}, [], None):
+    u.configure(wrong)
+    assert u.CONFIG == {'day_start': 5, 'clock': 24, 'date': 'dmy', 'excluded': [], 'excluded_sites': []}
+
+# clock and date formats
+newyear = [date(2026, 12, 28) + timedelta(i) for i in range(7)]
+u.SPANISH, months = False, u.MONTHS
+u.MONTHS = 'January February March April May June July August September October November December'.split()
+for style, day, week, cross in (('dmy', '10 November 2026', '9 – 15 Nov 2026', '28 Dec – 3 Jan 2027'),
+                                ('mdy', 'November 10, 2026', 'Nov 9 – 15, 2026', 'Dec 28 – Jan 3, 2027'),
+                                ('d/m/y', '10/11/2026', '09/11/2026 – 15/11/2026', '28/12/2026 – 03/01/2027'),
+                                ('m/d/y', '11/10/2026', '11/09/2026 – 11/15/2026', '12/28/2026 – 01/03/2027'),
+                                ('iso', '2026-11-10', '2026-11-09 – 2026-11-15', '2026-12-28 – 2027-01-03')):
+    u.configure({'date': style})
+    assert u.title('day', [d])[4:] == day and u.title('week', u.period('week', d)) == week
+    assert u.title('week', newyear) == cross
+u.MONTHS = months
+assert [u.fmt_time(h, 5) for h in (0, 13)] == ['0:05', '13:05']
+u.configure({'clock': 12})
+assert [u.fmt_time(h, 5) for h in (0, 11, 12, 13)] == ['12:05 AM', '11:05 AM', '12:05 PM', '1:05 PM']
+
+assert [u.peak([0] * h + [9] + [0] * (23 - h)) for h in (9, 11, 13, 23)] == ['9–10 AM', '11 AM–12 PM', '1–2 PM', '11 PM–12 AM']
+
+# an excluded app leaves the totals and the lists, and quick switching around it loses nothing else
+db.execute('DELETE FROM spans')
+db.executemany('INSERT INTO spans (start, stop, app, site) VALUES (?, ?, ?, ?)',
+               [(T + i * 30, T + i * 30 + 30, ('kitty', 'spotify')[i % 2], None) for i in range(20)])
+assert u.total(u.load(db)) == 600
+u.configure({'excluded': ['Spotify']})
+assert u.total(u.load(db)) == 300 and u.used(db, [d])[0] == [('Kitty', 300)]
+db.execute('DELETE FROM spans')
+db.executemany('INSERT INTO spans (start, stop, app, site) VALUES (?, ?, ?, ?)', [
+    (T, T + 600, 'firefox', 'work.org'), (T + 600, T + 900, 'firefox', 'fun.org'), (T + 900, T + 1000, 'firefox', None)])
+u.configure({'excluded_sites': ['fun.org']})
+assert u.total(u.load(db)) == 700
+assert u.used(db, [d]) == ([('Firefox', 700)], [('work.org', 600), (u.tr('Other'), 100)],
+                           {'Firefox': [('work.org', 600), (u.tr('Other'), 100)]})
+
+# search: apps by name, browsers also by their sites
+found = ([('Brave', 9), ('Kitty', 5), ('Gitk', 3)], [('github.com', 7), ('x.org', 2)], {'Brave': [('github.com', 7), ('x.org', 2)]})
+assert u.matching(found, '') == found
+assert u.matching(found, 'GIT') == ([('Brave', 9), ('Gitk', 3)], [('github.com', 7)], {'Brave': [('github.com', 7)]})
+assert u.matching(found, 'kitty')[0] == [('Kitty', 5)]
+assert [u.edit('ab', k) for k in ('c', '\x7f', '\n', 'esc', '\t')] == [
+    ('abc', True), ('a', True), ('ab', False), ('', False), ('ab', True)]
+
+# moving around stays within the data
+today, u.START = date(2026, 12, 26), date(2026, 10, 2)
+assert u.move('month', today, 1, today) == today and u.move('day', u.START, -1, today) == u.START
+assert u.move('month', today, -1, today).month == 11 and len(u.period('month', today)) == 31
+assert u.move('week', date(2026, 12, 20), 1, today) == today
+seen, x = 0, today
+while (y := u.move('week', x, -1, today)) != x:
+    x, seen = y, seen + 1
+assert seen == 12 and u.period('week', x)[0] == date(2026, 9, 28)
+full = {d + timedelta(i): [[u.day_start(d + timedelta(i)) + 18000, u.day_start(d + timedelta(i)) + 68000]] for i in range(-39, 47)}
+long = 'a-really-long-subdomain.of-a-long-name.example.org'
+groups = [[('A very long application name indeed', 50000), ('Kitty', 600)], [(long, 9000)],
+          {'A very long application name indeed': [(long, 9000)] * 30}]
+for view in ('day', 'week', 'month'):
+    for u.SPANISH, cols in ((s, c) for s in (True, False) for c in (80, 100, 220)):
+        for x in (today, d, u.START):
+            for config, some, only, rows in (({'day_start': 0, 'clock': 12, 'date': 'iso'}, groups, False, 24),
+                                             ({}, groups, False, 50), ({}, groups, True, 24), ({}, ((), (), {}), False, 50)):
+                u.configure(config)
+                lines = u.screen(full, view, x, today, cols, rows, some, d, only, [groups[0][0][0]] * (rows == 50), False).split('\r\n')
+                assert all(u.visible(l) <= cols for l in lines) and len(lines) <= rows, [l for l in lines if u.visible(l) > cols] or len(lines)
+                shown = any(u.tr('Apps') in l and u.tr('Sites') in l for l in lines)
+                assert shown == (some is groups) or (view, rows, only) == ('month', 24, False), (view, cols, rows)
+items = [(k, None) for k in u.CHOICES] + [('excluded', f'App {i}') for i in range(40)] + [('excluded_sites', 'x.org')]
+for at in (0, 3, 42, 43):
+    for typing in (False, True):
+        lines = u.settings_screen(items, at, 80, 24, 'x' * typing, typing).split('\r\n')
+        assert len(lines) <= 24 and sum('›' in l for l in lines) == 1 and all(u.visible(l) <= 80 for l in lines)
+assert u.tr('Nothing found') in u.settings_screen([], 0, 80, 24, 'zzz', True)
+assert all(len(l) <= 80 for l in (u.HELP + '\n' + u.AYUDA).split('\n'))
+print('ok')
