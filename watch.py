@@ -4,7 +4,7 @@ Pauses come straight from the compositor (ext-idle-notify-v1), so nothing that k
 the screen awake (caffeine, systemd-inhibit, a browser tab) can hide them.
 Only the app and the site's domain are stored: never titles, addresses or keys.
 """
-import collections, fcntl, glob, json, os, re, select, shutil, signal, socket, sqlite3, struct, sys, tempfile, time
+import collections, fcntl, glob, itertools, json, os, re, select, shutil, signal, socket, sqlite3, struct, sys, tempfile, time
 from urllib.parse import quote, urlsplit
 
 DATA = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'atdesk')
@@ -16,7 +16,7 @@ BEAT = 60    # seconds between saves
 BROWSERS = {
     'brave': ['.config/BraveSoftware/Brave-Browser'],
     'chrome': ['.config/google-chrome'],
-    'chromium': ['.config/chromium'],
+    'chromium': ['.config/chromium', 'snap/chromium/common/chromium'],
     'opera': ['.config/opera'],
     'vivaldi': ['.config/vivaldi'],
     'edge': ['.config/microsoft-edge'],
@@ -82,8 +82,11 @@ def find_site(app, title, home=os.path.expanduser('~')):
     ending = re.split(r'\s[-–—|·]\s', page)[-1]
     found = []
     for folder in BROWSERS[browser(app)]:
-        for pattern in ('History', '*/History', '*/places.sqlite'):
-            for path in glob.glob(os.path.join(home, folder, pattern)):
+        flatpak = folder.replace('.config', 'config')
+        for place, pattern in itertools.product(
+                (folder, f'snap/*/common/{folder}', f'snap/*/current/{folder}', f'.var/app/*/{flatpak}'),
+                ('History', '*/History', '*/places.sqlite')):
+            for path in glob.glob(os.path.join(home, place, pattern)):
                 try:
                     found.append(query(path, page, ending if ending != page and len(ending) > 2 else None))
                 except (sqlite3.Error, OSError):
@@ -220,8 +223,15 @@ class Wayland:
                 sys.exit(f'atdesk: Wayland error {body!r}')
             yield obj, head & 0xffff, body
 
-    def events(self):
-        return [self.EVENTS[obj, op] for obj, op, _ in self.read() if (obj, op) in self.EVENTS]
+    def hear(self, recorder, now):
+        for obj, op, _ in self.read():
+            event = self.EVENTS.get((obj, op))
+            if event == 'idle':
+                recorder.leave('idle', now - IDLE)
+            elif event == 'locked':
+                recorder.leave('locked', now)
+            elif event:
+                recorder.back('idle' if event == 'active' else 'locked', now)
 
 
 class Hyprland:
@@ -263,6 +273,38 @@ class Hyprland:
     def now(self):
         return self.app, self.title, (self.window, self.closed[self.window])
 
+    def hear(self, recorder, now):
+        for window in self.changes():
+            recorder.focus(now, *window)
+
+
+class Gnome:
+    """Window, pauses and locks, as told by our extension every few seconds and with each change."""
+    def __init__(self, path=None):
+        path = path or os.path.join(os.environ['XDG_RUNTIME_DIR'], 'atdesk.sock')
+        if os.path.exists(path):
+            os.unlink(path)
+        self.sock, self.heard = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM), 0
+        self.sock.bind(path)
+        os.chmod(path, 0o600)
+
+    def hear(self, recorder, now):
+        state, self.heard = json.loads(self.sock.recv(65536)), now
+        if state['idle'] >= IDLE:
+            recorder.leave('idle', now - state['idle'])
+        elif not state.get('locked'):
+            recorder.back('idle', now)
+        if state.get('locked'):
+            return recorder.leave('locked', now)
+        recorder.focus(now, state['app'], state['title'], state['window'])
+        for why in ('locked', 'silent'):
+            recorder.back(why, now)
+
+    def missing(self, recorder, now):
+        """Without the extension nobody would notice a pause, so nothing counts."""
+        if now - self.heard > BEAT:
+            recorder.leave('silent', self.heard)
+
 
 def recording():
     """Whether a recorder is running."""
@@ -284,30 +326,28 @@ def run():
     except BlockingIOError:
         sys.exit('atdesk: already recording')
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    wayland, recorder = Wayland(), Recorder(db)
-    # shortcut: apps only on Hyprland, elsewhere just the time; add a class like Hyprland per desktop
-    windows = Hyprland() if 'HYPRLAND_INSTANCE_SIGNATURE' in os.environ else None
-    if windows:
-        recorder.focus(time.time(), *windows.now())
+    recorder = Recorder(db)
+    gnome = Gnome() if 'GNOME' in os.environ.get('XDG_CURRENT_DESKTOP', '') else None
+    # shortcut: apps only on Hyprland and GNOME, elsewhere just the time; add a class like Hyprland per desktop
+    sources = [gnome] if gnome else [Wayland()]
+    if 'HYPRLAND_INSTANCE_SIGNATURE' in os.environ:
+        sources.append(Hyprland())
+        recorder.focus(time.time(), *sources[-1].now())
+    if gnome:
+        recorder.leave('silent', time.time())
     recorder.open(time.time())
     recorder.tick(time.time())
     try:
         while True:
             wait = max(0, recorder.beat + BEAT - time.time())
-            ready = select.select([s.sock for s in (wayland, windows) if s], [], [], min(wait, BEAT))[0]
+            ready = select.select([s.sock for s in sources], [], [], min(wait, BEAT))[0]
             now = time.time()
+            if gnome:
+                gnome.missing(recorder, now)
             if not 0 <= now - recorder.beat < BEAT:
                 recorder.tick(now)
-            if wayland.sock in ready:
-                for event in wayland.events():
-                    if event == 'idle':
-                        recorder.leave('idle', now - IDLE)
-                    elif event == 'locked':
-                        recorder.leave('locked', now)
-                    else:
-                        recorder.back('idle' if event == 'active' else 'locked', now)
-            if windows and windows.sock in ready:
-                for window in windows.changes():
-                    recorder.focus(now, *window)
+            for source in sources:
+                if source.sock in ready:
+                    source.hear(recorder, now)
     finally:
         recorder.close(time.time())

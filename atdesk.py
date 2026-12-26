@@ -196,6 +196,7 @@ def nice(app):
     """brave-browser -> Brave, org.mozilla.Thunderbird -> Thunderbird."""
     if watch.web_app(app):
         app = app.split('-')[0]
+    app = re.sub(r'^(.+)_\1$', r'\1', app)     # snaps: firefox_firefox
     name = re.sub(r'[-_](browser|stable|desktop)$|[^ -~¡-\uffff]', '', app.rsplit('.', 1)[-1])
     return ' '.join(w[:1].upper() + w[1:] for w in name.split('-')) or tr('No window')
 
@@ -673,7 +674,8 @@ def terminal():
     def show(new):
         nonlocal drawn
         if new != drawn:
-            write(new)
+            # GNOME's terminals underline every link, and here clicks are ours anyway
+            write(re.sub(r'\x1b\]8;;.*?\x1b\\', '', new) if 'VTE_VERSION' in os.environ else new)
             drawn = new
         known, data = dict(COLORS), ''
         while not data and known == COLORS:

@@ -21,7 +21,7 @@ using the keyboard or the mouse.
 
 ## Install
 
-Python 3.9 or later and Hyprland, nothing else. [Other desktops](#where-it-works) are on the way.
+Python 3.9 or later, on Hyprland or GNOME. [Where it works](#where-it-works).
 
 ```sh
 git clone https://github.com/gontorrs/atdesk
@@ -32,6 +32,9 @@ cd atdesk
 It is only for your user, without `sudo`, and it runs from that folder, so keep it. It starts
 recording at once and every time you log in. `usage` is the same command, unless you already
 have a program with that name.
+
+On GNOME it also adds a small extension, because GNOME only tells its extensions which window
+is in front. Log out and in once so that it loads.
 
 To update, `git pull` and `./install.sh` again. To remove it, `./install.sh --uninstall`: your
 hours stay in `~/.local/share/atdesk` until you delete them.
@@ -86,14 +89,16 @@ answer, it uses its basic palette.
 Five minutes without touching the keyboard or the mouse is a pause, and it is taken off
 from your last input. So is the time the screen is locked or the computer suspended.
 
-Pauses are asked for directly to the compositor (`ext-idle-notify-v1`). This matters if you
+On Hyprland pauses are asked for directly to the compositor (`ext-idle-notify-v1`), and on
+GNOME to its own idle monitor through the extension. This matters if you
 use a "caffeine" mode or anything that keeps the screen awake with `systemd-inhibit`:
 trackers that rely on hypridle's `on-timeout` command, such as
 [hyprhours](https://github.com/aliabuzarov/hyprhours) (as of December 2026), never hear
 about the pause, because hypridle skips the command while something inhibits it. On the
 machine `atdesk` was written on, hypridle had skipped 1065 of 1081.
 
-A video playing in front of you is not a pause, if the player tells the compositor.
+On Hyprland a video playing in front of you is not a pause, if the player tells the compositor.
+On GNOME it is: five minutes of film without touching anything do not count.
 
 ## Sites
 
@@ -109,9 +114,11 @@ until you open the first page in it.
 | Browser | |
 |---|---|
 | Brave, Chromium, Firefox, Zen | tested with the real browser |
-| Chrome, Opera | tested with a history in their format |
+| Chrome | tested with the real browser |
+| Opera | tested with a history in its format |
 | Vivaldi, Edge, LibreWolf | same formats, not tested |
-| Browsers from Flatpak or Snap | not yet |
+| Firefox from Snap | tested with the real browser |
+| Other browsers from Snap or Flatpak | should, not tested |
 | DuckDuckGo | has no Linux browser |
 
 Installed web apps (WhatsApp, ChatGPT...) are recognised by their window.
@@ -124,17 +131,23 @@ sent anywhere.
 
 ## Where it works
 
-Python 3.9 or later, nothing else to install.
+Python 3.9 or later, nothing else to install. On GNOME, version 46 to 50 (from Ubuntu 24.04 and
+Debian 13 on).
 
 | Desktop | Time | Apps and sites |
 |---|---|---|
-| Hyprland | yes | yes |
+| Hyprland (Arch, Omarchy 4.6) | yes | yes |
+| GNOME 50 on Wayland (Ubuntu 26.04) | yes | yes |
+| GNOME 48 on X11 (Debian 13) | yes | yes |
+| GNOME 46, 47 and 49 | should, not tested | should, not tested |
 | Other Wayland desktops with `ext-idle-notify-v1` | should, not tested | not yet |
-| GNOME (Ubuntu, Debian), X11 | not yet | not yet |
+| Other desktops on X11 | no | no |
 
 ## Files
 
 - `atdesk.py`: the screen. `watch.py`: the recorder, which `atdesk.service` keeps running.
+- `gnome`: the extension for GNOME. It sends the window in front and the idle time to the recorder
+  through a socket that only you can open, and nothing else.
 - `install.sh`: installs, updates and removes.
 - `test_atdesk.py`: the tests, `python3 test_atdesk.py`.
 - `images`: for this page. The hours in the screenshots are made up.

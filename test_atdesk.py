@@ -81,6 +81,36 @@ for m in range(2, 9):
 assert r.normal == {None, 'normal'}
 assert [(app, site) for *_, app, site in r.rows()] == [('brave-browser', s) for s in ('', 'github.com', 'youtube.com', '')], r.rows()
 
+# GNOME: the extension tells the whole state each time; when it goes quiet, nothing counts
+with tempfile.TemporaryDirectory() as run:
+    g, r = w.Gnome(run + '/s'), recorder()
+    ext = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+
+    def tell(minute, **state):
+        ext.sendto(w.json.dumps({'app': 'kitty', 'title': '', 'window': 1, 'idle': 0} | state).encode(), run + '/s')
+        g.hear(r, T + minute * 60)
+
+    r.leave('silent', T)
+    g.missing(r, T + 60)
+    r.open(T + 60)
+    assert r.rows() == []
+    tell(2)
+    tell(10, app='code')
+    tell(14, app='code', idle=299)
+    tell(15, app='code', idle=300)             # away since 10:00, so the second window does not count either
+    tell(20, app='code', idle=1)
+    tell(25, locked=True)
+    tell(30)
+    g.missing(r, T + 30.9 * 60)
+    assert r.rows() == [(2, 10, 'kitty', None), (20, 25, 'code', None), (30, 30, 'kitty', None)], r.rows()
+    r.at(32)
+    g.missing(r, T + 32 * 60)                  # the extension is gone
+    assert not r.row and 'silent' in r.off, r.rows()
+    tell(40)
+    tell(46, locked=True, idle=310)            # GNOME locks by itself before saying that nobody is there
+    assert r.rows()[-1][0] == 40 and r.rows()[-1][1] < 41, r.rows()
+    g.sock.close(), ext.close()
+
 # a window with the address of a closed one is another window
 h, (h.sock, far) = object.__new__(w.Hyprland), socket.socketpair()
 h.data, h.app, h.title, h.window, h.closed = b'', '', '', '', w.collections.Counter()
@@ -98,7 +128,8 @@ with tempfile.TemporaryDirectory() as home:
             ('.config/BraveSoftware/Brave-Browser/Default/History', 'urls', 'last_visit_time', False),
             ('.config/google-chrome/Profile 1/History', 'urls', 'last_visit_time', True),
             ('.config/opera/History', 'urls', 'last_visit_time', False),
-            ('.mozilla/firefox/ab.default/places.sqlite', 'moz_places', 'last_visit_date', True)):
+            ('.var/app/com.vivaldi.Vivaldi/config/vivaldi/Default/History', 'urls', 'last_visit_time', False),
+            ('snap/firefox/common/.mozilla/firefox/ab.default/places.sqlite', 'moz_places', 'last_visit_date', True)):
         path = os.path.join(home, folder)
         os.makedirs(os.path.dirname(path))
         db = sqlite3.connect(path, isolation_level=None)
@@ -114,6 +145,7 @@ with tempfile.TemporaryDirectory() as home:
             db.execute('BEGIN EXCLUSIVE')      # like an open browser
             keep.append(db)
     for app, end in (('brave-browser', ' - Brave'), ('google-chrome', ' - Google Chrome'), ('opera', ' - Opera'),
+                     ('vivaldi-stable', ' - Vivaldi'),
                      ('firefox', ' — Mozilla Firefox')):
         site = lambda title: w.find_site(app, title + end, home)[0]
         assert site('My notes') == 'notes.example', app
@@ -123,7 +155,7 @@ with tempfile.TemporaryDirectory() as home:
         # the time of the visit is only given for that very page, in seconds since 1970
         assert w.find_site(app, 'My notes' + end, home)[1] == 9 / 1e6 - (0 if app == 'firefox' else 11644473600)
         assert w.find_site(app, 'Never seen before - YouTube' + end, home)[1] == 0
-    assert w.find_site('vivaldi-stable', 'My notes - Vivaldi', home) == w.find_site('firefox', 'Zen', home) == (None, 0)
+    assert w.find_site('microsoft-edge', 'My notes - Microsoft Edge', home) == w.find_site('firefox', 'Zen', home) == (None, 0)
 
 # spans of different apps are one stretch of time, and past time without an app is kept
 db = w.prepare(sqlite3.connect(':memory:'))
@@ -150,8 +182,8 @@ for opened, found in (((), ['open:Brave', '', '', '']), (('Brave',), ['open:Brav
     for row in rows:
         marked = u.highlight(text, row)
         assert marked != text and u.plain(marked) == u.plain(text) and [r[2] for r in u.links(marked)] == [r[2] for r in rows]
-assert [u.nice(a) for a in ('com.microsoft.VSCode', 'google-chrome', 'org.mozilla.Thunderbird', '')] == [
-    'VSCode', 'Google Chrome', 'Thunderbird', u.tr('No window')]
+assert [u.nice(a) for a in ('com.microsoft.VSCode', 'google-chrome', 'firefox_firefox', 'org.mozilla.Thunderbird', '')] == [
+    'VSCode', 'Google Chrome', 'Firefox', 'Thunderbird', u.tr('No window')]
 
 # a late night counts on its own day, and the clock change does not break the split
 d = date(2026, 11, 10)

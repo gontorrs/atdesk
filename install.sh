@@ -8,6 +8,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 bin="$HOME/.local/bin"
 unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/atdesk.service"
 data="${XDG_DATA_HOME:-$HOME/.local/share}/atdesk"
+extension=atdesk@gontorrs.github.com
+extensions="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
+case ${XDG_CURRENT_DESKTOP:-} in *GNOME*) gnome=yes ;; *) gnome= ;; esac
 fail() { echo "atdesk: $*" >&2; exit 1; }
 ours() { case $(readlink "$1" 2>/dev/null) in */atdesk.py) true ;; *) false ;; esac; }
 
@@ -20,6 +23,10 @@ if [ "${1:-}" = --uninstall ]; then
         if ours "$bin/$name"; then rm "$bin/$name"; fi
     done
     rm -f "$unit"
+    if [ -L "$extensions/$extension" ]; then
+        gnome-extensions disable "$extension" 2>/dev/null || true
+        rm "$extensions/$extension"
+    fi
     systemctl --user daemon-reload
     echo "Removed. Your hours are still in $data"
     exit
@@ -27,6 +34,10 @@ fi
 [ $# = 0 ] || fail "unknown option: $1"
 
 python3 -c 'import sys, sqlite3; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || fail "it needs Python 3.9 or later, with sqlite3"
+if [ "$gnome" ]; then
+    version=$(gnome-shell --version 2>/dev/null | grep -oE '[0-9]+' | head -n 1)
+    [ "${version:-0}" -ge 46 ] || fail "on GNOME it needs version 46 or later (Ubuntu 24.04, Debian 13)"
+fi
 
 mkdir -p "$bin" "$(dirname "$unit")"
 if [ -e "$bin/atdesk" ] && ! ours "$bin/atdesk"; then fail "$bin/atdesk already exists and is something else"; fi
@@ -39,6 +50,20 @@ else
     names="atdesk"
 fi
 cp "$here/atdesk.service" "$unit"
+if [ "$gnome" ]; then
+    # GNOME only tells its extensions which window is in front
+    mkdir -p "$extensions"
+    ln -sfn "$here/gnome" "$extensions/$extension"
+    # it does not know the new one until the next login, so gnome-extensions enable would fail
+    python3 - "$extension" <<'PY'
+import ast, subprocess, sys
+key = ['org.gnome.shell', 'enabled-extensions']
+now = subprocess.run(['gsettings', 'get', *key], capture_output=True, text=True, check=True).stdout.strip()
+names = ast.literal_eval(now.removeprefix('@as '))
+if sys.argv[1] not in names:
+    subprocess.run(['gsettings', 'set', *key, str(names + [sys.argv[1]])], check=True)
+PY
+fi
 systemctl --user daemon-reload
 systemctl --user enable atdesk.service 2>/dev/null
 systemctl --user restart atdesk.service || true
@@ -53,6 +78,15 @@ systemctl --user -q is-active graphical-session.target ||
     echo "Careful: this desktop does not tell systemd when the session starts, so start it at login with: systemctl --user start atdesk"
 case ":$PATH:" in
     *":$bin:"*) ;;
-    *) echo "Careful: $bin is not in your PATH, so add it or open it as $bin/atdesk" ;;
+    *) if grep -qs '\.local/bin' "$HOME/.profile"; then     # Ubuntu and Debian add it at login, once it exists
+           echo "The command will be there the next time you log in. Until then: $bin/atdesk"
+       else
+           echo "Careful: $bin is not in your PATH, so add it or open it as $bin/atdesk"
+       fi ;;
 esac
-echo "Recording. Give it a few minutes and run: $names"
+if [ "$gnome" ] && ! gnome-extensions info "$extension" 2>/dev/null | grep -qE 'State: (ACTIVE|ENABLED)'; then
+    echo "Almost there: log out and in again, so that GNOME loads the extension. Then it records."
+    echo "After a few minutes, run: $names"
+else
+    echo "Recording. Give it a few minutes and run: $names"
+fi

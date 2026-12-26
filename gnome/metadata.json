@@ -1,0 +1,7 @@
+{
+  "uuid": "atdesk@gontorrs.github.com",
+  "name": "atdesk",
+  "description": "Tells atdesk which window is in front and when you are away. Only to its recorder, on this computer.",
+  "url": "https://github.com/gontorrs/atdesk",
+  "shell-version": ["46", "47", "48", "49", "50"]
+}
