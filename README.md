@@ -207,3 +207,7 @@ What you give up, and where to find it:
   [awatcher](https://github.com/2e3s/awatcher).
 - Categories, a Waybar icon and focus sessions on Hyprland: hyprhours.
 - A daily limit or reminders to take a break: GNOME's own.
+
+## License
+
+[MIT](LICENSE). Questions, ideas or something wrong: [open an issue](https://github.com/gontorrs/atdesk/issues).
