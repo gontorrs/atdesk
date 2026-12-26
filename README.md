@@ -26,17 +26,15 @@ Python 3.9 or later and Hyprland, nothing else. [Other desktops](#where-it-works
 ```sh
 git clone https://github.com/gontorrs/atdesk
 cd atdesk
-mkdir -p ~/.local/bin ~/.config/systemd/user
-ln -s "$PWD/atdesk.py" ~/.local/bin/atdesk
-cp atdesk.service ~/.config/systemd/user/
-systemctl --user enable --now atdesk
+./install.sh
 ```
 
-It records from that moment on, so give it a while before looking. If you have no other
-program called `usage`, you can have that name too: `ln -s atdesk ~/.local/bin/usage`.
+It is only for your user, without `sudo`, and it runs from that folder, so keep it. It starts
+recording at once and every time you log in. `usage` is the same command, unless you already
+have a program with that name.
 
-To remove it: `systemctl --user disable --now atdesk`, and delete those two files, the folder
-and `~/.local/share/atdesk`, which is where your hours are.
+To update, `git pull` and `./install.sh` again. To remove it, `./install.sh --uninstall`: your
+hours stay in `~/.local/share/atdesk` until you delete them.
 
 ## Use
 
@@ -79,9 +77,9 @@ The mouse opens the same things with a click. To select text, hold Shift.
 
 <img src="images/smooth.png" width="800" alt="A day in atdesk, in the smooth style and with a light theme">
 
-The style changes the shapes, never the colours: those come from `~/.config/kitty/theme.conf`
-and follow it when you change theme. Without that file, atdesk uses the colours of your
-terminal, which every terminal has.
+The style changes the shapes, never the colours: atdesk asks your terminal for the ones it is
+using, so it matches your theme and follows it when you change it. If the terminal does not
+answer, it uses its basic palette.
 
 ## Pauses are real pauses
 
@@ -137,5 +135,6 @@ Python 3.9 or later, nothing else to install.
 ## Files
 
 - `atdesk.py`: the screen. `watch.py`: the recorder, which `atdesk.service` keeps running.
+- `install.sh`: installs, updates and removes.
 - `test_atdesk.py`: the tests, `python3 test_atdesk.py`.
 - `images`: for this page. The hours in the screenshots are made up.

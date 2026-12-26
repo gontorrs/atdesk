@@ -235,9 +235,17 @@ for view in ('day', 'week', 'month'):
                 assert all(u.visible(l) <= cols for l in lines) and len(lines) <= rows, [l for l in lines if u.visible(l) > cols] or len(lines)
                 shown = any(u.tr('Apps') in l and u.tr('Sites') in l for l in lines)
                 assert shown == (some is groups) or (view, rows, only) == ('month', 24, False), (view, cols, rows)
-# pixel style
-u.THEME = '/nowhere'
+# the colours are the ones the terminal says, mixed with the keys; without them, its palette
+assert u.listen('j\x1b]11;rgb:0d0d/2424/2b2b\x1b\\\x1b]10;rgb:ff/ff/ff\x07k') == 'jk'
 u.set_colors()
+assert u.ACCENT == '\x1b[34m' and u.COLORS == {'11': [13, 36, 43], '10': [255, 255, 255]}
+u.listen('\x1b]4;4;rgb:9a9a/d4d4/e6e6\x1b\\')
+u.set_colors()
+assert u.ACCENT == '\x1b[38;2;154;212;230m' and u.DIM == '\x1b[38;2;194;200;202m'
+u.COLORS.clear()
+u.set_colors()
+
+# pixel style
 assert [u.plain(x) for x in u.big('17')] == ['▀█  ▀▀█ ', ' █    █ ', '▀▀▀   ▀ ']
 assert '\x1b[34m' in u.big('7h')[0] and '\x1b[34m' not in u.big('7')[0]   # without a theme, the terminal's blue
 assert all(len(u.big(u.fmt(t))) == 3 for t in (0, 10, 59 * 60, 3600, 123 * 3600 + 45 * 60))

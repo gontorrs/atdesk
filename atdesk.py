@@ -77,7 +77,8 @@ Teclas
   b          abrir los navegadores  q       salir
 
 También va con el ratón: un clic abre lo mismo.'''
-THEME = os.path.expanduser('~/.config/kitty/theme.conf')  # rewritten on every theme change
+COLORS = {}                # what the terminal says: 10 is the text, 11 the background and 4;4 the main colour
+ASK = '\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;4;?\x1b\\'
 RESET, BOLD = '\x1b[0m', '\x1b[1m'
 DIM = ACCENT = TRACK = CHIP = ''
 
@@ -268,13 +269,10 @@ def fmt_date(d, long=False):
 
 
 def set_colors():
-    """Shades mixed from the active theme: its own grey (color8) is unreadable in several."""
+    """Shades mixed from the terminal's colours: its own grey (color8) is unreadable in several themes."""
     global DIM, ACCENT, TRACK, CHIP
-    try:
-        with open(THEME) as f:
-            conf = dict(line.split()[:2] for line in f if len(line.split()) > 1)
-        bg, fg, main = ([int(conf[k][i:i + 2], 16) for i in (1, 3, 5)] for k in ('background', 'foreground', 'color4'))
-    except (OSError, KeyError, ValueError):
+    fg, bg, main = (COLORS.get(k) for k in ('10', '11', '4;4'))
+    if not (fg and bg and main):               # it does not say: its palette as it is
         DIM, ACCENT, TRACK, CHIP = '\x1b[90m', '\x1b[34m', '\x1b[90m', '\x1b[34;7m'
         return
     code = lambda kind, c: f'\x1b[{kind};2;{c[0]};{c[1]};{c[2]}m'
@@ -645,6 +643,13 @@ def settings_screen(items, at, cols, rows, search='', typing=False):
 
 # --- terminal ------------------------------------------------------------
 
+def listen(data):
+    """Keeps the colours among what the terminal sends and gives back the rest: keys and clicks."""
+    for which, *rgb in re.findall(r'\x1b\](10|11|4;4);rgba?:(\w+)/(\w+)/(\w+)', data):
+        COLORS[which] = [int(c, 16) * 255 // (16 ** len(c) - 1) for c in rgb]
+    return re.sub(r'\x1b\][^\x07\x1b]*(\x07|\x1b\\)', '', data)
+
+
 @contextmanager
 def terminal():
     """Full screen; gives a function that draws a frame and waits a second for keys and clicks."""
@@ -652,15 +657,30 @@ def terminal():
     before = termios.tcgetattr(fd)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
+    def write(text):
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+    def read():
+        data = ''
+        while not data or re.search(r'\x1b\][^\x07\x1b]*\x1b?$', data):    # an answer cut in half
+            more = os.read(fd, 1024).decode(errors='ignore')
+            if not more:       # the terminal is gone
+                raise KeyboardInterrupt
+            data += more
+        return listen(data)
+
     def show(new):
         nonlocal drawn
         if new != drawn:
-            sys.stdout.write(new)
-            sys.stdout.flush()
+            write(new)
             drawn = new
-        if not select.select([fd], [], [], 1)[0]:
-            return []
-        data = os.read(fd, 1024).decode(errors='ignore')
+        known, data = dict(COLORS), ''
+        while not data and known == COLORS:
+            if not select.select([fd], [], [], 1)[0]:
+                write(ASK)     # the theme may have changed
+                return []
+            data = read()
         names, found = {'A': 'up', 'B': 'down', 'C': 'right', 'D': 'left'}, []
         for key in re.findall(r'\x1b\[<[\d;]+[Mm]|\x1b[\[O][A-Z]|.', data, re.S):
             if key.startswith('\x1b[<'):
@@ -669,19 +689,18 @@ def terminal():
                     found.append(link_at(drawn, x, y))
             else:
                 found.append(names.get(key[-1], '') if len(key) == 3 else 'esc' if key == '\x1b' else key)
-        if not data:           # the terminal is gone
-            raise KeyboardInterrupt
         return found
 
     try:
         tty.setcbreak(fd)
-        sys.stdout.write('\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1006h')   # and report clicks
+        write('\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1006h' + ASK)       # and report clicks
+        while len(COLORS) < 3 and select.select([fd], [], [], .3)[0]:
+            read()
         yield show
     except KeyboardInterrupt:
         pass
     finally:
-        sys.stdout.write('\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l')
-        sys.stdout.flush()
+        write('\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l')
         termios.tcsetattr(fd, termios.TCSADRAIN, before)
 
 
