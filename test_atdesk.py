@@ -2,6 +2,7 @@
 """Tests: /usr/bin/python3 test_atdesk.py"""
 import os, socket, sqlite3, tempfile
 from datetime import date, datetime, timedelta
+from itertools import product
 import atdesk as u, watch as w
 
 T = int(datetime(2026, 11, 10, 10).timestamp())
@@ -165,7 +166,8 @@ for hour in range(7):
     assert sum(map(u.total, split.values())) == 7 * 3600 and u.total(split[d]) == (1 + hour) * 3600
 for wrong in ({'day_start': 'x', 'clock': 7, 'date': None, 'excluded': 'Kitty'}, [], None):
     u.configure(wrong)
-    assert u.CONFIG == {'day_start': 5, 'clock': 24, 'date': 'dmy', 'excluded': [], 'excluded_sites': []}
+    assert u.CONFIG == {'day_start': 5, 'clock': 24, 'date': 'dmy', 'style': 'smooth', 'excluded': [],
+                        'excluded_sites': []}
 
 # clock and date formats
 newyear = [date(2026, 12, 28) + timedelta(i) for i in range(7)]
@@ -225,18 +227,32 @@ groups = [[('A very long application name indeed', 50000), ('Kitty', 600)], [(lo
 for view in ('day', 'week', 'month'):
     for u.SPANISH, cols in ((s, c) for s in (True, False) for c in (80, 100, 220)):
         for x in (today, d, u.START):
-            for config, some, only, rows in (({'day_start': 0, 'clock': 12, 'date': 'iso'}, groups, False, 24),
-                                             ({}, groups, False, 50), ({}, groups, True, 24), ({}, ((), (), {}), False, 50)):
-                u.configure(config)
+            for style, (config, some, only, rows) in product(u.CHOICES['style'], (
+                    ({'day_start': 0, 'clock': 12, 'date': 'iso'}, groups, False, 24), ({}, groups, False, 50),
+                    ({}, groups, True, 24), ({}, ((), (), {}), False, 50))):
+                u.configure({**config, 'style': style})
                 lines = u.screen(full, view, x, today, cols, rows, some, d, only, [groups[0][0][0]] * (rows == 50), False).split('\r\n')
                 assert all(u.visible(l) <= cols for l in lines) and len(lines) <= rows, [l for l in lines if u.visible(l) > cols] or len(lines)
                 shown = any(u.tr('Apps') in l and u.tr('Sites') in l for l in lines)
                 assert shown == (some is groups) or (view, rows, only) == ('month', 24, False), (view, cols, rows)
+# pixel style: two pixels in each character, same colours with a theme and without one
+u.THEME = '/nowhere'
+u.set_colors()
+assert [u.plain(x) for x in u.paint(['.c.c', '..cc'])] == [' ▀▄█']
+assert u.paint(['s', 'h']) == ['\x1b[90m\x1b[44m▀\x1b[0m'] and u.paint(['h', 'c']) == ['\x1b[44m▄\x1b[0m']
+assert [u.plain(x) for x in u.big('17')] == ['▀█  ▀▀█', ' █    █', '▀▀▀   ▀']
+assert all(len(u.big(u.fmt(t))) == 3 for t in (0, 10, 59 * 60, 3600, 123 * 3600 + 45 * 60))
+u.configure({'style': 'pixel'})
+assert u.plain(u.bar(.5, 4)) == '■■■■' and u.bar(0, 4).count('■') == 4
+u.configure({})
+
 items = [(k, None) for k in u.CHOICES] + [('excluded', f'App {i}') for i in range(40)] + [('excluded_sites', 'x.org')]
 for at in (0, 3, 42, 43):
     for typing in (False, True):
-        lines = u.settings_screen(items, at, 80, 24, 'x' * typing, typing).split('\r\n')
-        assert len(lines) <= 24 and sum('›' in l for l in lines) == 1 and all(u.visible(l) <= 80 for l in lines)
+        for style, cols in product(u.CHOICES['style'], (80, 100)):
+            u.configure({'style': style})
+            lines = u.settings_screen(items, at, cols, 24, 'x' * typing, typing).split('\r\n')
+            assert len(lines) <= 24 and sum('›' in l for l in lines) == 1 and all(u.visible(l) <= cols for l in lines)
 assert u.tr('Nothing found') in u.settings_screen([], 0, 80, 24, 'zzz', True)
 assert all(len(l) <= 80 for l in (u.HELP + '\n' + u.AYUDA).split('\n'))
 print('ok')

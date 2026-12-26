@@ -4,6 +4,7 @@ import json, os, re, select, shutil, signal, subprocess, sys, termios, time, tty
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, time as clock
 from functools import lru_cache
+from itertools import zip_longest
 
 import watch
 
@@ -13,6 +14,7 @@ CHOICES = {                # the first one of each is the default
     'day_start': (5, 6, 0, 1, 2, 3, 4),  # 5:00, so that a late night counts on its own day
     'clock': (24, 12),
     'date': ('dmy', 'mdy', 'd/m/y', 'm/d/y', 'iso'),
+    'style': ('smooth', 'pixel'),
 }
 CONFIG = {k: v[0] for k, v in CHOICES.items()} | {'excluded': [], 'excluded_sites': []}
 SHORT_BREAK = 900          # shorter pauses do not split a stretch
@@ -34,7 +36,7 @@ TEXTS = {
     'Nothing recorded here yet': 'Aquí no hay nada apuntado todavía',
     'not recording: systemctl --user start atdesk': 'no está apuntando: systemctl --user start atdesk',
     'move': 'mover', 'quit': 'salir', 'Apps and sites are recorded since {}': 'Las apps y webs se apuntan desde el {}',
-    'Settings': 'Ajustes', 'Day starts at': 'El día empieza a las', 'Clock': 'Reloj', 'Date format': 'Formato de fecha',
+    'Style': 'Estilo', 'Smooth': 'Liso', 'Pixel': 'Píxel', 'Settings': 'Ajustes', 'Day starts at': 'El día empieza a las', 'Clock': 'Reloj', 'Date format': 'Formato de fecha',
     '24 hours': '24 horas', 'Apps that count': 'Aplicaciones que cuentan', 'choose': 'elegir', 'change': 'cambiar',
     'Time in what you switch off is left out of everything. Nothing is deleted.':
         'El tiempo en lo que apagues no cuenta en ningún sitio. No se borra nada.',
@@ -334,7 +336,51 @@ def pad(s, n, right=False):
     return gap + s if right else s + gap
 
 
+COMPUTER = '''
+.ccccccccccc..
+.csssssssssc..
+.csssshssssc..
+.csssshssssc..
+.csssshhhssc..
+.csssssssssc..
+.ccccccccchc..
+....ccccc.....
+ccccccccccccc.
+cscscscscscsc.'''.split()
+FONT = dict(zip('0123456789hm<', zip(*(row.split() for row in (
+    '### ##. ### ### #.# ### ### ### ### ### #.. ..... ..#',
+    '#.# .#. ..# ..# #.# #.. #.. ..# #.# #.# #.. ..... .#.',
+    '#.# .#. ### .## ### ### ### ..# ### ### ### ##### #..',
+    '#.# .#. #.. ..# ..# ..# #.# ..# #.# ..# #.# #.#.# .#.',
+    '### ### ### ### ..# ### ### ..# ### ### #.# #.#.# ..#')))))
+
+
+def paint(pixels):
+    """Two pixels in each character. c is the text colour, h the main one, s the faint one and . nothing."""
+    color = {'c': '', 'h': ACCENT, 's': TRACK}
+    back = lambda code: re.sub(r'\d+', lambda m: str(int(m[0]) + 10), code, count=1)
+
+    def cell(a, b):
+        if a == b:
+            return ' ' if a == '.' else color[a] + '█' + RESET
+        if '.' in (a, b):
+            return (color[b] + '▄' if a == '.' else color[a] + '▀') + RESET
+        return (back(color[a]) + color[b] + '▄' if b == 'c' else color[a] + back(color[b]) + '▀') + RESET
+
+    pixels = [*pixels, *['.' * len(pixels[0])] * (len(pixels) % 2)]
+    return [''.join(map(cell, a, b)) for a, b in zip(pixels[::2], pixels[1::2])]
+
+
+def big(text):
+    """A time like 7h 42m in digits three lines high."""
+    glyphs = [[row.replace('#', 'h' if c in 'hm' else 'c') for row in FONT[c]] if c != ' ' else ['.'] * 5 for c in text]
+    return paint(['.'.join(rows) for rows in zip(*glyphs)])
+
+
 def bar(share, width):
+    if CONFIG['style'] == 'pixel':
+        n = min(width, round(share * width)) or (1 if share else 0)
+        return ACCENT + '■' * n + TRACK + '■' * (width - n) + RESET
     n = round(min(1, share) * width * 2) or (1 if share else 0)
     body = '━' * (n // 2) + '╸' * (n % 2)
     return ACCENT + body + TRACK + '·' * (width - len(body)) + RESET
@@ -345,6 +391,8 @@ def spark(hours, width):
     for i in range(24):
         s = hours[(i + CONFIG['day_start']) % 24]
         level = min(7, round(s / 3600 * 7)) or (1 if s else 0)  # no █: it would touch the row above
+        if CONFIG['style'] == 'pixel':
+            level = (level + 2) // 3 * 2       # three heights
         out += (ACCENT + ' ▁▂▃▄▅▆▇'[level] if level else TRACK + '·') * width
     return out + RESET
 
@@ -366,6 +414,7 @@ def chart(hours, W, height):
     """Columns of minutes per hour; the busiest one in the text colour."""
     cell = 4 if W >= 101 else 3 if W >= 77 else 2
     top = max(hours)
+    steps = ' ▃▃▃▃▆▆▆▆' if CONFIG['style'] == 'pixel' else ' ▁▂▃▄▅▆▇█'   # in pixel, bricks
     rows = []
     for r in range(height, 0, -1):
         label = {height: '60', (height + 1) // 2: '30'}.get(r, '')
@@ -373,7 +422,7 @@ def chart(hours, W, height):
         for i in range(24):
             s = hours[(i + CONFIG['day_start']) % 24]
             n = min(height * 8, round(s / 3600 * height * 8)) or (1 if s else 0)
-            c = ' ▁▂▃▄▅▆▇█'[max(0, min(8, n - (r - 1) * 8))]
+            c = steps[max(0, min(8, n - (r - 1) * 8))]
             color = BOLD if s == top else ACCENT
             line += color + c * (cell - 1) + RESET + ' ' if c != ' ' else (
                 TRACK + ('·' if r == 1 else ' ') * (cell - 1) + RESET + ' ')
@@ -392,7 +441,13 @@ def peak(hours):
     return f'{first}–{last}'
 
 
-def stats(items, W):
+def stats(items, W, large=False):
+    if large:                  # the first one in big digits, the rest beside it
+        (name, value), *rest = items
+        left = [DIM + name + RESET] + big(value)
+        width = visible(left[1]) + 4
+        side = stats(rest, W - width)
+        return ['  ' + pad(a, width) + b[2:] for a, b in zip_longest(left, side, fillvalue='')]
     out, used = [], W
     for k, v in items:
         w = max(len(k), len(v))
@@ -470,11 +525,17 @@ def render(days, view, d, today, cols, rows, groups=((), (), {}), since=None, on
 
     tabs = ''.join((CHIP + BOLD if k == view else DIM) + f' {tr(k.capitalize())} ' + RESET + ' '
                    for k in ('day', 'week', 'month'))
-    out = ['', pad('  ' + BOLD + tr('At the computer') + RESET, W - visible(tabs)) + tabs, '']
+    pixel = CONFIG['style'] == 'pixel'
+    art = computer() if pixel and W >= 70 else [''] * 5
+    head = ['', pad('  ' + BOLD + tr('At the computer') + RESET, W - visible(tabs + art[0])) + tabs, '']
     back = '‹' if move(view, d, -1, today) != d else ' '
     forth = '›' if move(view, d, 1, today) != d else ' '
     current = tr({'day': 'today', 'week': 'this week', 'month': 'this month'}[view]) if today in dates else ''
-    out += [f'  {ACCENT}{back}{RESET}  {BOLD}{title(view, dates)}{RESET}  {ACCENT}{forth}{RESET}   {DIM}{current}{RESET}', '']
+    head += [f'  {ACCENT}{back}{RESET}  {BOLD}{title(view, dates)}{RESET}  {ACCENT}{forth}{RESET}   {DIM}{current}{RESET}', '']
+    out = [a + line for a, line in zip(art, head)]
+    if art[0]:
+        out.append('')
+    large = pixel and rows >= 28
 
     diff = compare(view, days, d, today)
 
@@ -506,14 +567,14 @@ def render(days, view, d, today, cols, rows, groups=((), (), {}), since=None, on
                       (tr('Longest stretch'), f'{fmt(z - a)} ({hm(a)}–{hm(z)})')]
         if diff:
             items.append((tr('vs. previous day'), diff))
-        out += stats(items, W) + ['', '  ' + DIM + tr('Minutes in each hour') + RESET, '']
+        out += stats(items, W, large) + ['', '  ' + DIM + tr('Minutes in each hour') + RESET, '']
         return with_lists(out + chart(hours, W, max(4, min(8, rows - len(out) - 9))))  # room for the lists
 
     items = [('Total', fmt(whole)), (tr('Daily average'), fmt(average(days, dates, today) or 0)),
              (tr('Busiest hour'), peak(hours))]
     if diff:
         items.append((tr(f'vs. previous {view}'), diff))
-    out += stats(items, W) + ['']
+    out += stats(items, W, large) + ['']
     most = max([total(days.get(x, [])) for x in seen] + [8 * 3600])
 
     if view == 'week':
@@ -556,6 +617,10 @@ def render(days, view, d, today, cols, rows, groups=((), (), {}), since=None, on
     return with_lists(out)
 
 
+def computer():
+    return ['  ' + line for line in paint(COMPUTER)]
+
+
 def frame(lines, keys, cols, rows):
     left = ' ' * max(0, (cols - 104) // 2)
     foot = '  ' + '  '.join(f'{BOLD}{k}{RESET} {DIM}{tr(v)}{RESET}' for k, v in keys)
@@ -566,11 +631,12 @@ def screen(days, view, d, today, cols, rows, groups=((), (), {}), since=None, on
            recording=True, search='', typing=False):
     out = render(days, view, d, today, cols, rows, groups, since, only_lists, opened, search)
     if not recording:
-        out[2] = '  ' + ACCENT + tr('not recording: systemctl --user start atdesk') + RESET
+        out[2] += '  ' + ACCENT + tr('not recording: systemctl --user start atdesk') + RESET
     keys = [('←→', 'move'), ('↑↓ ↵', 'open'), ('d', 'day'), ('s' if SPANISH else 'w', 'week'), ('m', 'month'),
             ('t', 'today'), ('a', 'apps'), ('/', 'search'), ('q', 'quit')]
     if search or typing:
-        out[4:4] = ['', search_box(search, typing)]
+        at = 5 if out[4] else 4    # below the computer
+        out[at:at] = ['', search_box(search, typing)]
         keys = SEARCHING if typing else [('esc', 'clear')] + keys[:6] + keys[-1:]
     return frame(out, keys, cols, rows)
 
@@ -585,7 +651,8 @@ def search_box(search, typing):
 def settings_screen(items, at, cols, rows, search='', typing=False):
     values = {'day_start': (tr('Day starts at'), fmt_time(CONFIG['day_start'])),
               'clock': (tr('Clock'), tr('24 hours') if CONFIG['clock'] == 24 else 'AM / PM'),
-              'date': (tr('Date format'), fmt_date(date(2026, 12, 26)))}
+              'date': (tr('Date format'), fmt_date(date(2026, 12, 26))),
+              'style': (tr('Style'), tr(CONFIG['style'].capitalize()))}
     heads = {'excluded': tr('Apps that count'), 'excluded_sites': tr('Sites that count')}
     body, chosen, before = [], 0, None
     for i, (key, name) in enumerate(items):
@@ -602,6 +669,8 @@ def settings_screen(items, at, cols, rows, search='', typing=False):
     out = ['', '  ' + BOLD + tr('Settings') + RESET,
            '  ' + DIM + tr('Time in what you switch off is left out of everything. Nothing is deleted.') + RESET,
            search_box(search, typing) if search or typing else '']
+    if CONFIG['style'] == 'pixel' and cols >= 100:
+        out = [a + line for a, line in zip_longest(computer(), out, fillvalue='')] + ['']
     room = max(1, rows - len(out) - 2)
     first = max(0, min(chosen - room // 2, len(body) - room))
     keys = [('↑ ↓', 'choose'), ('← →', 'change')] + (SEARCHING if typing else [('/', 'search'), ('q', 'quit')])

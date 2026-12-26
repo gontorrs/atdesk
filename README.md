@@ -1,20 +1,51 @@
+<div align="center">
+
+<img src="images/icon.svg" width="180" alt="An old computer in pixel art, with a clock on its screen">
+
 # atdesk
 
-How long you are really at the computer, by day, week and month, and in which apps and
-sites. In your terminal, with the colours of your theme and in your system's language
-(English or Spanish).
+How long you are really at the computer, and in which apps and sites.
 
-Time with the machine on but nobody there does not count: a long build, a download or an
-AI agent working overnight are not your hours.
+<img src="images/pixel.png" width="800" alt="A week in atdesk, in the pixel style">
 
-    atdesk                  this week
-    atdesk day|week|month   start in that view
-    atdesk --settings       change the settings below
-    atdesk --help           all of this, short
+</div>
 
-`usage` is the same command, with the same options.
+The machine being on is not you being there. A long build, a download or an AI agent working
+overnight are not your hours, so `atdesk` leaves them out: it only counts while someone is
+using the keyboard or the mouse.
 
-The most used apps and sites, in order, are under the charts of every view.
+- By day, week and month, with the hours you use it most.
+- The most used apps and sites, in order, under every chart.
+- With the colours of your theme, in English or Spanish as your system.
+- Everything stays on your computer.
+
+## Install
+
+Python 3.9 or later and Hyprland, nothing else. [Other desktops](#where-it-works) are on the way.
+
+```sh
+git clone https://github.com/gontorrs/atdesk
+cd atdesk
+mkdir -p ~/.local/bin ~/.config/systemd/user
+ln -s "$PWD/atdesk.py" ~/.local/bin/atdesk
+cp atdesk.service ~/.config/systemd/user/
+systemctl --user enable --now atdesk
+```
+
+It records from that moment on, so give it a while before looking. If you have no other
+program called `usage`, you can have that name too: `ln -s atdesk ~/.local/bin/usage`.
+
+To remove it: `systemctl --user disable --now atdesk`, and delete those two files, the folder
+and `~/.local/share/atdesk`, which is where your hours are.
+
+## Use
+
+```
+atdesk                  this week
+atdesk day|week|month   start in that view
+atdesk --settings       change the settings below
+atdesk --help           all of this, short
+```
 
 | Key | |
 |---|---|
@@ -32,12 +63,25 @@ The mouse opens the same things with a click. To select text, hold Shift.
 
 ## Settings
 
+`atdesk --settings`
+
+<img src="images/settings.png" width="640" alt="The settings screen">
+
 | | |
 |---|---|
 | Day starts at | 0:00 to 6:00. 5:00 at first, so a late night counts on its own day |
 | Clock | 24 hours, AM / PM |
 | Date format | 26 Dec 2026, Dec 26, 2026, 26/12/2026, 12/26/2026, 2026-12-26 |
+| Style | smooth or pixel |
 | Apps and sites that count | what you switch off is left out of the totals and the lists. It is still recorded, so switching it on again brings its time back. `/` searches |
+
+### Colours and style
+
+<img src="images/smooth.png" width="800" alt="A day in atdesk, in the smooth style and with a light theme">
+
+The style changes the shapes, never the colours: those come from `~/.config/kitty/theme.conf`
+and follow it when you change theme. Without that file, atdesk uses the colours of your
+terminal, which every terminal has.
 
 ## Pauses are real pauses
 
@@ -92,6 +136,6 @@ Python 3.9 or later, nothing else to install.
 
 ## Files
 
-- `atdesk.py`: the screen. `watch.py`: the recorder. `test_atdesk.py`: `python3 test_atdesk.py`.
-- `atdesk.service`: goes in `~/.config/systemd/user/`, then
-  `systemctl --user enable --now atdesk`. It expects the command at `~/.local/bin/atdesk`.
+- `atdesk.py`: the screen. `watch.py`: the recorder, which `atdesk.service` keeps running.
+- `test_atdesk.py`: the tests, `python3 test_atdesk.py`.
+- `images`: for this page. The hours in the screenshots are made up.
