@@ -6,7 +6,7 @@
 
 How long you are really at the computer, and in which apps and sites.
 
-<img src="images/pixel.png" width="800" alt="A week in atdesk, in the pixel style">
+<img src="images/week.png" width="800" alt="A week in atdesk">
 
 </div>
 
@@ -16,7 +16,7 @@ using the keyboard or the mouse.
 
 - By day, week and month, with the hours you use it most.
 - The most used apps and sites, in order, under every chart.
-- With the colours of your theme, in English or Spanish as your system.
+- With the colours of your theme or its own, in English or Spanish as your system.
 - Everything stays on your computer.
 
 ## Install
@@ -50,15 +50,15 @@ atdesk --help           all of this, short
 
 | Key | |
 |---|---|
-| `←` `→` or `h` `l` | previous / next |
-| `↑` `↓` or `j` `k` | choose a browser or a site in the lists |
-| `enter` | open it: a browser shows its sites, a site goes to your default browser |
-| `d` `w` `m` | day, week, month |
-| `t` | today |
-| `a` | only apps and sites |
-| `b` | open every browser |
-| `/` | search apps and sites |
-| `q` | quit |
+| `←` `→` or `h` `l` | Previous / next |
+| `↑` `↓` or `j` `k` | Choose a browser or a site in the lists |
+| `enter` | Open it: a browser shows its sites, a site goes to your default browser |
+| `d` `w` `m` | Day, week, month |
+| `t` | Today |
+| `a` | Only apps and sites |
+| `b` | Open every browser |
+| `/` | Search apps and sites |
+| `q` | Quit |
 
 The mouse opens the same things with a click. To select text, hold Shift.
 
@@ -73,17 +73,23 @@ The mouse opens the same things with a click. To select text, hold Shift.
 | Day starts at | 0:00 to 6:00. 5:00 at first, so a late night counts on its own day |
 | Clock | 24 hours, AM / PM |
 | Date format | 26 Dec 2026, Dec 26, 2026, 26/12/2026, 12/26/2026, 2026-12-26 |
-| Style | smooth or pixel |
-| Apps and sites that count | what you switch off is left out of the totals and the lists. It is still recorded, so switching it on again brings its time back. `/` searches |
+| Style | Smooth or pixel |
+| Colours | The ones of your theme, or the ones of the logo |
+| Big title | Off or on: `atdesk` and `Settings` in big pixel letters |
+| Apps and sites that count | What you switch off is left out of the totals and the lists. It is still recorded, so switching it on again brings its time back. `/` searches |
 
 ### Colours and style
 
-<img src="images/smooth.png" width="800" alt="A day in atdesk, in the smooth style and with a light theme">
+<img src="images/day.png" width="800" alt="A day in atdesk">
 
-The style changes the shapes, never the colours: in pixel the titles are pixel letters, and the
-bars, the charts and the switches are little squares. atdesk asks your terminal for the colours it is
-using, so it matches your theme and follows it when you change it. If the terminal does not
-answer, it uses its basic palette.
+The style changes only the shapes: in pixel, as in these pictures, the bars, the charts and the
+switches are little squares, and in smooth they are plain bars and circles. The words and their
+place are the same.
+
+With `Colours` in `Theme`, as it comes, atdesk asks your terminal for the colours it is using, so it
+matches your theme and follows it when you change it. If the terminal does not answer, it uses
+its basic palette. With `Logo`, also as in the pictures, it ignores your theme while it is open, and your
+terminal gets its colours back when you quit.
 
 ## Pauses are real pauses
 
@@ -114,13 +120,12 @@ until you open the first page in it.
 
 | Browser | |
 |---|---|
-| Brave, Chromium, Firefox, Zen | tested with the real browser |
-| Chrome | tested with the real browser |
-| Opera | tested with a history in its format |
-| Vivaldi, Edge, LibreWolf | same formats, not tested |
-| Firefox from Snap | tested with the real browser |
-| Other browsers from Snap or Flatpak | should, not tested |
-| DuckDuckGo | has no Linux browser |
+| Brave, Chromium, Firefox, Zen | Tested with the real browser |
+| Chrome | Tested with the real browser |
+| Opera | Tested with a history in its format |
+| Vivaldi, Edge, LibreWolf | Same formats, not tested |
+| Firefox from Snap | Tested with the real browser |
+| Other browsers from Snap or Flatpak | Should, not tested |
 
 Installed web apps (WhatsApp, ChatGPT...) are recognised by their window.
 
@@ -137,12 +142,12 @@ Debian 13 on).
 
 | Desktop | Time | Apps and sites |
 |---|---|---|
-| Hyprland (Arch, Omarchy 4.6) | yes | yes |
-| GNOME 50 on Wayland (Ubuntu 26.04) | yes | yes |
-| GNOME 48 on X11 (Debian 13) | yes | yes |
-| GNOME 46, 47 and 49 | should, not tested | should, not tested |
-| Other Wayland desktops with `ext-idle-notify-v1` | should, not tested | not yet |
-| Other desktops on X11 | no | no |
+| Hyprland (Arch, Omarchy 4.6) | Yes | Yes |
+| GNOME 50 on Wayland (Ubuntu 26.04) | Yes | Yes |
+| GNOME 48 on X11 (Debian 13) | Yes | Yes |
+| GNOME 46, 47 and 49 | Should, not tested | Should, not tested |
+| Other Wayland desktops with `ext-idle-notify-v1` | Should, not tested | Not yet |
+| Other desktops on X11 | No | No |
 
 ## Files
 
@@ -152,3 +157,35 @@ Debian 13 on).
 - `install.sh`: installs, updates and removes.
 - `test_atdesk.py`: the tests, `python3 test_atdesk.py`.
 - `images`: for this page. The hours in the screenshots are made up.
+
+## Compared with others
+
+There are other good programs for this. This is what each one says of itself in December 2026; only
+atdesk has been tested here.
+
+| | Atdesk | [ActivityWatch](https://github.com/ActivityWatch/activitywatch) | [Hyprhours](https://github.com/aliabuzarov/hyprhours) | [Mono](https://github.com/xonoxc/mono) | [GNOME's Screen Time](https://help.gnome.org/gnome-help/shell-wellbeing.html) |
+|---|---|---|---|---|---|
+| Runs on | Hyprland, GNOME | Linux, Windows, macOS, Android | Hyprland | Hyprland, Sway, KDE | GNOME |
+| You see it in | The terminal | A web page | The terminal, a web page, Waybar | The terminal | The system settings |
+| Apps | Yes | Yes | Yes | Yes | No |
+| Sites | Yes, with nothing to install in the browser | Yes, with an extension in each browser | Yes, by the title of the window | Not mentioned | No |
+| Pauses | Asked directly to the desktop | Yes | Through hypridle | Not mentioned | Not mentioned |
+| Window titles | Never stored | Stored | Stored, except for the apps you list | Stored | Not stored |
+| Categories | No | Yes | Yes | No | No |
+| Limits or breaks | No | No | Focus sessions | No | Daily limit and break reminders |
+| Needs | Python | Its own package | Uv and Python 3.13 | Rust, to build it | Nothing, it comes with GNOME |
+
+What you get here:
+
+- Hours in front of the computer, not hours switched on, even with a "caffeine" mode.
+- The sites of eight browsers without an extension, and never the page of a private window.
+- No titles or addresses stored, no server and no open port.
+- Day, week and month in one command, and nothing to install but Python.
+
+What you give up, and where to find it:
+
+- Several computers and phones, categories or editor plugins: ActivityWatch. On Wayland, with
+  [awatcher](https://github.com/2e3s/awatcher).
+- Categories, a Waybar icon and focus sessions on Hyprland: hyprhours.
+- Apps on Sway or KDE: mono.
+- A daily limit or reminders to take a break: GNOME's own.

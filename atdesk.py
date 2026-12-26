@@ -14,6 +14,8 @@ CHOICES = {                # the first one of each is the default
     'clock': (24, 12),
     'date': ('dmy', 'mdy', 'd/m/y', 'm/d/y', 'iso'),
     'style': ('smooth', 'pixel'),
+    'colors': ('theme', 'logo'),
+    'big_title': ('off', 'on'),
 }
 CONFIG = {k: v[0] for k, v in CHOICES.items()} | {'excluded': [], 'excluded_sites': []}
 SHORT_BREAK = 900          # shorter pauses do not split a stretch
@@ -22,7 +24,7 @@ DAYS = ('lun mar mié jue vie sáb dom' if SPANISH else 'Mon Tue Wed Thu Fri Sat
 MONTHS = ('enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre' if SPANISH else
           'January February March April May June July August September October November December').split()
 TEXTS = {
-    'At the computer': 'Frente al ordenador', 'Day': 'Día', 'Week': 'Semana', 'Month': 'Mes',
+    'Day': 'Día', 'Week': 'Semana', 'Month': 'Mes',
     'today': 'hoy', 'this week': 'esta semana', 'this month': 'este mes', 'Busiest hour': 'Hora con más uso',
     'First and last use': 'Primera y última vez', 'Longest stretch': 'Rato seguido más largo',
     'Daily average': 'Media al día', 'vs. previous day': 'Frente al día anterior',
@@ -35,7 +37,8 @@ TEXTS = {
     'Nothing recorded here yet': 'Aquí no hay nada apuntado todavía',
     'not recording: systemctl --user start atdesk': 'no está apuntando: systemctl --user start atdesk',
     'move': 'mover', 'quit': 'salir', 'Apps and sites are recorded since {}': 'Las apps y webs se apuntan desde el {}',
-    'Style': 'Estilo', 'Smooth': 'Liso', 'Pixel': 'Píxel', 'Settings': 'Ajustes', 'Day starts at': 'El día empieza a las', 'Clock': 'Reloj', 'Date format': 'Formato de fecha',
+    'Style': 'Estilo', 'Smooth': 'Liso', 'Pixel': 'Píxel', 'Colours': 'Colores', 'Theme': 'Los del tema', 'Logo': 'Los del logo',
+    'Big title': 'Título grande', 'On': 'Sí', 'Off': 'No', 'Settings': 'Ajustes', 'Day starts at': 'El día empieza a las', 'Clock': 'Reloj', 'Date format': 'Formato de fecha',
     '24 hours': '24 horas', 'Apps that count': 'Aplicaciones que cuentan', 'choose': 'elegir', 'change': 'cambiar',
     'Time in what you switch off is left out of everything. Nothing is deleted.':
         'El tiempo en lo que apagues no cuenta en ningún sitio. No se borra nada.',
@@ -77,9 +80,12 @@ Teclas
 
 También va con el ratón: un clic abre lo mismo.'''
 COLORS = {}                # what the terminal says: 10 is the text, 11 the background and 4;4 the main colour
+LOGO = {'10': [255, 246, 220], '11': [18, 40, 63], '4;4': [116, 240, 173]}  # its case, its screen and its clock
+PAINT = '\x1b]10;#fff6dc\x1b\\\x1b]11;#12283f\x1b\\'     # the same text and background for the whole window
+UNPAINT = '\x1b]110\x1b\\\x1b]111\x1b\\'                 # back to the terminal's own
 ASK = '\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;4;?\x1b\\'
 RESET, BOLD = '\x1b[0m', '\x1b[1m'
-DIM = ACCENT = TRACK = CHIP = ''
+DIM = ACCENT = TRACK = CHIP = PEAK = ''
 
 
 # --- data ---------------------------------------------------------------
@@ -270,8 +276,10 @@ def fmt_date(d, long=False):
 
 def set_colors():
     """Shades mixed from the terminal's colours: its own grey (color8) is unreadable in several themes."""
-    global DIM, ACCENT, TRACK, CHIP
-    fg, bg, main = (COLORS.get(k) for k in ('10', '11', '4;4'))
+    global DIM, ACCENT, TRACK, CHIP, PEAK
+    logo = CONFIG['colors'] == 'logo'
+    PEAK = BOLD + '\x1b[38;2;255;226;122m' * logo      # the hands of its clock
+    fg, bg, main = ((LOGO if logo else COLORS).get(k) for k in ('10', '11', '4;4'))
     if not (fg and bg and main):               # it does not say: its palette as it is
         DIM, ACCENT, TRACK, CHIP = '\x1b[90m', '\x1b[34m', '\x1b[90m', '\x1b[34;7m'
         return
@@ -334,24 +342,24 @@ def pad(s, n, right=False):
     return gap + s if right else s + gap
 
 
-FONT = dict(zip('ACDEFGHIJLMNOPRSTU', zip(*(row.split() for row in (
-    '.#. ### ##. ### ### ### #.# ### ..# #.. #...# #..# ### ### ##. ### ### #.#',
-    '#.# #.. #.# #.. #.. #.. #.# .#. ..# #.. ##.## ##.# #.# #.# #.# #.. .#. #.#',
-    '### #.. #.# ##. ##. #.# ### .#. ..# #.. #.#.# #.## #.# ### ##. ### .#. #.#',
-    '#.# #.. #.# #.. #.. #.# #.# .#. #.# #.. #...# #..# #.# #.. #.# ..# .#. #.#',
-    '#.# ### ##. ### #.. ### #.# ### ### ### #...# #..# ### #.. #.# ### .#. ###')))))
+FONT = dict(zip('ADEGIJKNSTU', zip(*(row.split() for row in (
+    '.#. ##. ### ### ### ..# #.# #..# ### ### #.#',
+    '#.# #.# #.. #.. .#. ..# #.# ##.# #.. .#. #.#',
+    '### #.# ##. #.# .#. ..# ##. #.## ### .#. #.#',
+    '#.# #.# #.. #.# .#. #.# #.# #..# ..# .#. #.#',
+    '#.# ##. ### ### ### ### #.# #..# ### .#. ###')))))
 
 
-def heading(text, room):
-    """The name of a screen; in pixel, in letters three lines high if they fit: two pixels in each character."""
-    lines = ['', '', '']
+def heading(text):
+    """The name of a screen: one line, or letters three lines high with two pixels in each character."""
+    if CONFIG['big_title'] == 'off':
+        return ['  ' + BOLD + text + RESET]
+    lines = ['  '] * 3
     for c in text.upper():
-        rows = [*FONT.get(c, ['.'] * 5), '.' * 5]
+        rows = [*FONT[c], '....']
         for i in range(3):
             lines[i] += ''.join(' ▄▀█'[(a == '#') * 2 + (b == '#')] for a, b in zip(rows[2 * i], rows[2 * i + 1])) + ' '
-    if CONFIG['style'] == 'pixel' and len(lines[0]) <= room:
-        return lines
-    return [BOLD + text + RESET]
+    return lines
 
 
 def bar(share, width):
@@ -401,7 +409,7 @@ def chart(hours, W, height):
             n = min(height * parts, round(s / 3600 * height * parts)) or (1 if s else 0)
             n = max(0, min(parts, n - (r - 1) * parts))
             full = '■' * n if pixel else ' ▁▂▃▄▅▆▇█'[n] * (cell - 1) if n else ''
-            color = BOLD if s == top else ACCENT
+            color = PEAK if s == top else ACCENT
             line += color + full.ljust(cell - 1) + RESET + ' ' if full else (
                 TRACK + ('·' if r == 1 else ' ') * (cell - 1) + RESET + ' ')
         rows.append(line)
@@ -497,16 +505,13 @@ def render(days, view, d, today, cols, rows, groups=((), (), {}), since=None, on
 
     tabs = ''.join((CHIP + BOLD if k == view else DIM) + f' {tr(k.capitalize())} ' + RESET + ' '
                    for k in ('day', 'week', 'month'))
+    name, *more = heading('atdesk')
+    gap = [''] * (not more or rows >= 28)      # in a short window the big letters go closer
+    out = [*gap, pad(name, W - visible(tabs)) + tabs, *more, *gap]
     back = '‹' if move(view, d, -1, today) != d else ' '
     forth = '›' if move(view, d, 1, today) != d else ' '
     current = tr({'day': 'today', 'week': 'this week', 'month': 'this month'}[view]) if today in dates else ''
-    when = f'  {ACCENT}{back}{RESET}  {BOLD}{title(view, dates)}{RESET}  {ACCENT}{forth}{RESET}   {DIM}{current}{RESET}'
-    name = ['  ' + x for x in heading(tr('At the computer'), W - 2)]
-    if name[1:]:               # the letters take the whole width; in a short window they go closer
-        gap = [''] * (rows >= 28)
-        out = [*gap, *name, *gap, pad(when, W - visible(tabs)) + tabs, '']
-    else:
-        out = ['', pad(name[0], W - visible(tabs)) + tabs, '', when, '']
+    out += [f'  {ACCENT}{back}{RESET}  {BOLD}{title(view, dates)}{RESET}  {ACCENT}{forth}{RESET}   {DIM}{current}{RESET}', '']
 
     diff = compare(view, days, d, today)
 
@@ -619,7 +624,9 @@ def settings_screen(items, at, cols, rows, search='', typing=False):
     values = {'day_start': (tr('Day starts at'), fmt_time(CONFIG['day_start'])),
               'clock': (tr('Clock'), tr('24 hours') if CONFIG['clock'] == 24 else 'AM / PM'),
               'date': (tr('Date format'), fmt_date(date(2026, 12, 26))),
-              'style': (tr('Style'), tr(CONFIG['style'].capitalize()))}
+              'style': (tr('Style'), tr(CONFIG['style'].capitalize())),
+              'colors': (tr('Colours'), tr(CONFIG['colors'].capitalize())),
+              'big_title': (tr('Big title'), tr(CONFIG['big_title'].capitalize()))}
     heads = {'excluded': tr('Apps that count'), 'excluded_sites': tr('Sites that count')}
     on, off = '■□' if CONFIG['style'] == 'pixel' else '●○'
     body, chosen, before = [], 0, None
@@ -634,7 +641,7 @@ def settings_screen(items, at, cols, rows, search='', typing=False):
             text = DIM + off + ' ' + name if name in CONFIG[key] else ACCENT + on + ' ' + RESET + name
         body.append(link(f'item:{i}', f'  {ACCENT}{"›" if i == at else " "}{RESET} {text}{RESET}'))
         before = key
-    out = ['', *('  ' + x for x in heading(tr('Settings'), cols - 4)),
+    out = ['', *heading(tr('Settings')),
            '  ' + DIM + tr('Time in what you switch off is left out of everything. Nothing is deleted.') + RESET,
            search_box(search, typing) if search or typing else '']
     room = max(1, rows - len(out) - 2)
@@ -655,7 +662,7 @@ def listen(data):
 @contextmanager
 def terminal():
     """Full screen; gives a function that draws a frame and waits a second for keys and clicks."""
-    fd, drawn = sys.stdin.fileno(), None
+    fd, drawn, painted = sys.stdin.fileno(), None, False
     before = termios.tcgetattr(fd)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
@@ -673,7 +680,11 @@ def terminal():
         return listen(data)
 
     def show(new):
-        nonlocal drawn
+        nonlocal drawn, painted
+        logo = CONFIG['colors'] == 'logo'
+        if logo != painted:
+            write(PAINT if logo else UNPAINT)
+            painted = logo
         if new != drawn:
             # GNOME's terminals underline every link, and here clicks are ours anyway
             write(re.sub(r'\x1b\]8;;.*?\x1b\\', '', new) if 'VTE_VERSION' in os.environ else new)
@@ -681,7 +692,8 @@ def terminal():
         known, data = dict(COLORS), ''
         while not data and known == COLORS:
             if not select.select([fd], [], [], 1)[0]:
-                write(ASK)     # the theme may have changed
+                if not logo:   # it would answer with ours
+                    write(ASK)     # the theme may have changed
                 return []
             data = read()
         names, found = {'A': 'up', 'B': 'down', 'C': 'right', 'D': 'left'}, []
@@ -703,7 +715,7 @@ def terminal():
     except KeyboardInterrupt:
         pass
     finally:
-        write('\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l')
+        write(UNPAINT * painted + '\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l')
         termios.tcsetattr(fd, termios.TCSADRAIN, before)
 
 

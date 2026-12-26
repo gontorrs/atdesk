@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Tests: /usr/bin/python3 test_atdesk.py"""
-import os, socket, sqlite3, tempfile
+import os, re, socket, sqlite3, tempfile
 from datetime import date, datetime, timedelta
 from itertools import product
 import atdesk as u, watch as w
@@ -198,7 +198,8 @@ for hour in range(7):
     assert sum(map(u.total, split.values())) == 7 * 3600 and u.total(split[d]) == (1 + hour) * 3600
 for wrong in ({'day_start': 'x', 'clock': 7, 'date': None, 'excluded': 'Kitty'}, [], None):
     u.configure(wrong)
-    assert u.CONFIG == {'day_start': 5, 'clock': 24, 'date': 'dmy', 'style': 'smooth', 'excluded': [],
+    assert u.CONFIG == {'day_start': 5, 'clock': 24, 'date': 'dmy', 'style': 'smooth', 'colors': 'theme', 'big_title': 'off',
+                    'excluded': [],
                         'excluded_sites': []}
 
 # clock and date formats
@@ -259,10 +260,10 @@ groups = [[('A very long application name indeed', 50000), ('Kitty', 600)], [(lo
 for view in ('day', 'week', 'month'):
     for u.SPANISH, cols in ((s, c) for s in (True, False) for c in (80, 100, 220)):
         for x in (today, d, u.START):
-            for style, (config, some, only, rows) in product(u.CHOICES['style'], (
+            for big, (config, some, only, rows) in product(u.CHOICES['big_title'], (
                     ({'day_start': 0, 'clock': 12, 'date': 'iso'}, groups, False, 24), ({}, groups, False, 50),
                     ({}, groups, True, 24), ({}, ((), (), {}), False, 50))):
-                u.configure({**config, 'style': style})
+                u.configure({**config, 'big_title': big, 'style': 'pixel'})
                 lines = u.screen(full, view, x, today, cols, rows, some, d, only, [groups[0][0][0]] * (rows == 50), False).split('\r\n')
                 assert all(u.visible(l) <= cols for l in lines) and len(lines) <= rows, [l for l in lines if u.visible(l) > cols] or len(lines)
                 shown = any(u.tr('Apps') in l and u.tr('Sites') in l for l in lines)
@@ -280,22 +281,33 @@ u.set_colors()
 # pixel style
 u.configure({'style': 'pixel'})
 assert u.plain(u.bar(.5, 4)) == '■■■■' and u.bar(0, 4).count('■') == 4
-assert u.heading('Up', 80) == ['█ █ █▀█ ', '█ █ █▀▀ ', '▀▀▀ ▀   ']
-assert u.plain(u.heading('Up', 7)[0]) == 'Up'         # no room: as in the smooth style
-for text in ('At the computer', 'Settings', u.TEXTS['At the computer'], u.TEXTS['Settings']):
-    assert set(text.upper()) - {' '} <= set(u.FONT), text
 hours = [0] * 24
 hours[10], hours[11], hours[12] = 3600, 1200, 60     # 60, 20 and 1 minute, with 5 minutes in each square
 assert [u.plain(x)[5 + 5 * 4:5 + 8 * 4] for x in u.chart(hours, 104, 4)[:4]] == [
     '■■■         ', '■■■         ', '■■■ ■       ', '■■■ ■■■ ■   ']
 u.configure({})
-assert len(u.heading('Settings', 80)) == 1
+
+# the style and the colours change shapes and shades, never the words or their place
+words = lambda s: re.sub(r'[■□●○━╸·▁-█]', ' ', u.plain(s))
+shots = {'off': [], 'on': []}
+for big, style, colors in product(shots, u.CHOICES['style'], u.CHOICES['colors']):
+    u.configure({'style': style, 'colors': colors, 'big_title': big})
+    u.set_colors()
+    shots[big].append(u.heading('atdesk') + [u.tr('Settings')] + u.heading(u.tr('Settings')))
+    shots[big].append(words(u.screen(full, 'week', today, today, 100, 50, groups, d)))
+    assert ('\x1b[38;2;116;240;173m' in u.bar(1, 4)) == (colors == 'logo')
+assert all(len(set(map(str, x))) == 2 for x in shots.values())      # the same title and the same words in all of them
+assert shots['on'][0][:3] == ['  ▄▀▄ ▀█▀ █▀▄ █▀▀ █▀▀ █ █ ', '  █▀█  █  █ █ █▀  ▀▀█ █▀▄ ', '  ▀ ▀  ▀  ▀▀  ▀▀▀ ▀▀▀ ▀ ▀ ']
+assert all(set(text.upper()) <= set(u.FONT) for text in ('atdesk', 'Settings', u.TEXTS['Settings']))
+assert [u.PAINT.count('#%02x%02x%02x' % tuple(u.LOGO[k])) for k in ('10', '11')] == [1, 1]
+u.configure({})
+u.set_colors()
 
 items = [(k, None) for k in u.CHOICES] + [('excluded', f'App {i}') for i in range(40)] + [('excluded_sites', 'x.org')]
 for at in (0, 3, 42, 43):
     for typing in (False, True):
-        for style, cols in product(u.CHOICES['style'], (80, 100)):
-            u.configure({'style': style})
+        for big, cols in product(u.CHOICES['big_title'], (80, 100)):
+            u.configure({'big_title': big})
             lines = u.settings_screen(items, at, cols, 24, 'x' * typing, typing).split('\r\n')
             assert len(lines) <= 24 and sum('›' in l for l in lines) == 1 and all(u.visible(l) <= cols for l in lines)
 assert u.tr('Nothing found') in u.settings_screen([], 0, 80, 24, 'zzz', True)
