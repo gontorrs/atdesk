@@ -80,7 +80,8 @@ The mouse opens the same things with a click. To select text, hold Shift.
 
 <img src="images/smooth.png" width="800" alt="A day in atdesk, in the smooth style and with a light theme">
 
-The style changes the shapes, never the colours: atdesk asks your terminal for the ones it is
+The style changes the shapes, never the colours: in pixel the titles are pixel letters, and the
+bars, the charts and the switches are little squares. atdesk asks your terminal for the colours it is
 using, so it matches your theme and follows it when you change it. If the terminal does not
 answer, it uses its basic palette.
 

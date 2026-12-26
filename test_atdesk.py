@@ -278,12 +278,18 @@ u.COLORS.clear()
 u.set_colors()
 
 # pixel style
-assert [u.plain(x) for x in u.big('17')] == ['▀█  ▀▀█ ', ' █    █ ', '▀▀▀   ▀ ']
-assert '\x1b[34m' in u.big('7h')[0] and '\x1b[34m' not in u.big('7')[0]   # without a theme, the terminal's blue
-assert all(len(u.big(u.fmt(t))) == 3 for t in (0, 10, 59 * 60, 3600, 123 * 3600 + 45 * 60))
 u.configure({'style': 'pixel'})
 assert u.plain(u.bar(.5, 4)) == '■■■■' and u.bar(0, 4).count('■') == 4
+assert u.heading('Up', 80) == ['█ █ █▀█ ', '█ █ █▀▀ ', '▀▀▀ ▀   ']
+assert u.plain(u.heading('Up', 7)[0]) == 'Up'         # no room: as in the smooth style
+for text in ('At the computer', 'Settings', u.TEXTS['At the computer'], u.TEXTS['Settings']):
+    assert set(text.upper()) - {' '} <= set(u.FONT), text
+hours = [0] * 24
+hours[10], hours[11], hours[12] = 3600, 1200, 60     # 60, 20 and 1 minute, with 5 minutes in each square
+assert [u.plain(x)[5 + 5 * 4:5 + 8 * 4] for x in u.chart(hours, 104, 4)[:4]] == [
+    '■■■         ', '■■■         ', '■■■ ■       ', '■■■ ■■■ ■   ']
 u.configure({})
+assert len(u.heading('Settings', 80)) == 1
 
 items = [(k, None) for k in u.CHOICES] + [('excluded', f'App {i}') for i in range(40)] + [('excluded_sites', 'x.org')]
 for at in (0, 3, 42, 43):
