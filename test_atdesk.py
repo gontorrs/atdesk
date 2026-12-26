@@ -235,12 +235,11 @@ for view in ('day', 'week', 'month'):
                 assert all(u.visible(l) <= cols for l in lines) and len(lines) <= rows, [l for l in lines if u.visible(l) > cols] or len(lines)
                 shown = any(u.tr('Apps') in l and u.tr('Sites') in l for l in lines)
                 assert shown == (some is groups) or (view, rows, only) == ('month', 24, False), (view, cols, rows)
-# pixel style: two pixels in each character, same colours with a theme and without one
+# pixel style
 u.THEME = '/nowhere'
 u.set_colors()
-assert [u.plain(x) for x in u.paint(['.c.c', '..cc'])] == [' ▀▄█']
-assert u.paint(['s', 'h']) == ['\x1b[90m\x1b[44m▀\x1b[0m'] and u.paint(['h', 'c']) == ['\x1b[44m▄\x1b[0m']
-assert [u.plain(x) for x in u.big('17')] == ['▀█  ▀▀█', ' █    █', '▀▀▀   ▀']
+assert [u.plain(x) for x in u.big('17')] == ['▀█  ▀▀█ ', ' █    █ ', '▀▀▀   ▀ ']
+assert '\x1b[34m' in u.big('7h')[0] and '\x1b[34m' not in u.big('7')[0]   # without a theme, the terminal's blue
 assert all(len(u.big(u.fmt(t))) == 3 for t in (0, 10, 59 * 60, 3600, 123 * 3600 + 45 * 60))
 u.configure({'style': 'pixel'})
 assert u.plain(u.bar(.5, 4)) == '■■■■' and u.bar(0, 4).count('■') == 4

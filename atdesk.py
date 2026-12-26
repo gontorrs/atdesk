@@ -336,17 +336,6 @@ def pad(s, n, right=False):
     return gap + s if right else s + gap
 
 
-COMPUTER = '''
-.ccccccccccc..
-.csssssssssc..
-.csssshssssc..
-.csssshssssc..
-.csssshhhssc..
-.csssssssssc..
-.ccccccccchc..
-....ccccc.....
-ccccccccccccc.
-cscscscscscsc.'''.split()
 FONT = dict(zip('0123456789hm<', zip(*(row.split() for row in (
     '### ##. ### ### #.# ### ### ### ### ### #.. ..... ..#',
     '#.# .#. ..# ..# #.# #.. #.. ..# #.# #.# #.. ..... .#.',
@@ -355,26 +344,15 @@ FONT = dict(zip('0123456789hm<', zip(*(row.split() for row in (
     '### ### ### ### ..# ### ### ..# ### ### #.# #.#.# ..#')))))
 
 
-def paint(pixels):
-    """Two pixels in each character. c is the text colour, h the main one, s the faint one and . nothing."""
-    color = {'c': '', 'h': ACCENT, 's': TRACK}
-    back = lambda code: re.sub(r'\d+', lambda m: str(int(m[0]) + 10), code, count=1)
-
-    def cell(a, b):
-        if a == b:
-            return ' ' if a == '.' else color[a] + '█' + RESET
-        if '.' in (a, b):
-            return (color[b] + '▄' if a == '.' else color[a] + '▀') + RESET
-        return (back(color[a]) + color[b] + '▄' if b == 'c' else color[a] + back(color[b]) + '▀') + RESET
-
-    pixels = [*pixels, *['.' * len(pixels[0])] * (len(pixels) % 2)]
-    return [''.join(map(cell, a, b)) for a, b in zip(pixels[::2], pixels[1::2])]
-
-
 def big(text):
-    """A time like 7h 42m in digits three lines high."""
-    glyphs = [[row.replace('#', 'h' if c in 'hm' else 'c') for row in FONT[c]] if c != ' ' else ['.'] * 5 for c in text]
-    return paint(['.'.join(rows) for rows in zip(*glyphs)])
+    """A time like 7h 42m in digits three lines high, with two pixels in each character."""
+    lines = ['', '', '']
+    for c in text:
+        rows = [*FONT.get(c, ['.'] * 5), '.' * 5]
+        for i in range(3):
+            pixels = ''.join(' ▄▀█'[(a == '#') * 2 + (b == '#')] for a, b in zip(rows[2 * i], rows[2 * i + 1]))
+            lines[i] += (ACCENT if c in 'hm' else '') + pixels + RESET + ' '
+    return lines
 
 
 def bar(share, width):
@@ -445,7 +423,7 @@ def stats(items, W, large=False):
     if large:                  # the first one in big digits, the rest beside it
         (name, value), *rest = items
         left = [DIM + name + RESET] + big(value)
-        width = visible(left[1]) + 4
+        width = visible(left[1]) + 3
         side = stats(rest, W - width)
         return ['  ' + pad(a, width) + b[2:] for a, b in zip_longest(left, side, fillvalue='')]
     out, used = [], W
@@ -525,17 +503,12 @@ def render(days, view, d, today, cols, rows, groups=((), (), {}), since=None, on
 
     tabs = ''.join((CHIP + BOLD if k == view else DIM) + f' {tr(k.capitalize())} ' + RESET + ' '
                    for k in ('day', 'week', 'month'))
-    pixel = CONFIG['style'] == 'pixel'
-    art = computer() if pixel and W >= 70 else [''] * 5
-    head = ['', pad('  ' + BOLD + tr('At the computer') + RESET, W - visible(tabs + art[0])) + tabs, '']
+    out = ['', pad('  ' + BOLD + tr('At the computer') + RESET, W - visible(tabs)) + tabs, '']
     back = '‹' if move(view, d, -1, today) != d else ' '
     forth = '›' if move(view, d, 1, today) != d else ' '
     current = tr({'day': 'today', 'week': 'this week', 'month': 'this month'}[view]) if today in dates else ''
-    head += [f'  {ACCENT}{back}{RESET}  {BOLD}{title(view, dates)}{RESET}  {ACCENT}{forth}{RESET}   {DIM}{current}{RESET}', '']
-    out = [a + line for a, line in zip(art, head)]
-    if art[0]:
-        out.append('')
-    large = pixel and rows >= 28
+    out += [f'  {ACCENT}{back}{RESET}  {BOLD}{title(view, dates)}{RESET}  {ACCENT}{forth}{RESET}   {DIM}{current}{RESET}', '']
+    large = CONFIG['style'] == 'pixel' and rows >= 28
 
     diff = compare(view, days, d, today)
 
@@ -617,10 +590,6 @@ def render(days, view, d, today, cols, rows, groups=((), (), {}), since=None, on
     return with_lists(out)
 
 
-def computer():
-    return ['  ' + line for line in paint(COMPUTER)]
-
-
 def frame(lines, keys, cols, rows):
     left = ' ' * max(0, (cols - 104) // 2)
     foot = '  ' + '  '.join(f'{BOLD}{k}{RESET} {DIM}{tr(v)}{RESET}' for k, v in keys)
@@ -631,12 +600,11 @@ def screen(days, view, d, today, cols, rows, groups=((), (), {}), since=None, on
            recording=True, search='', typing=False):
     out = render(days, view, d, today, cols, rows, groups, since, only_lists, opened, search)
     if not recording:
-        out[2] += '  ' + ACCENT + tr('not recording: systemctl --user start atdesk') + RESET
+        out[2] = '  ' + ACCENT + tr('not recording: systemctl --user start atdesk') + RESET
     keys = [('←→', 'move'), ('↑↓ ↵', 'open'), ('d', 'day'), ('s' if SPANISH else 'w', 'week'), ('m', 'month'),
             ('t', 'today'), ('a', 'apps'), ('/', 'search'), ('q', 'quit')]
     if search or typing:
-        at = 5 if out[4] else 4    # below the computer
-        out[at:at] = ['', search_box(search, typing)]
+        out[4:4] = ['', search_box(search, typing)]
         keys = SEARCHING if typing else [('esc', 'clear')] + keys[:6] + keys[-1:]
     return frame(out, keys, cols, rows)
 
@@ -669,8 +637,6 @@ def settings_screen(items, at, cols, rows, search='', typing=False):
     out = ['', '  ' + BOLD + tr('Settings') + RESET,
            '  ' + DIM + tr('Time in what you switch off is left out of everything. Nothing is deleted.') + RESET,
            search_box(search, typing) if search or typing else '']
-    if CONFIG['style'] == 'pixel' and cols >= 100:
-        out = [a + line for a, line in zip_longest(computer(), out, fillvalue='')] + ['']
     room = max(1, rows - len(out) - 2)
     first = max(0, min(chosen - room // 2, len(body) - room))
     keys = [('↑ ↓', 'choose'), ('← →', 'change')] + (SEARCHING if typing else [('/', 'search'), ('q', 'quit')])
