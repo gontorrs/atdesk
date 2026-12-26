@@ -1,6 +1,6 @@
 """Records which app and site are in front, only while someone is at the computer.
 
-Pauses come straight from the compositor (ext-idle-notify-v1), so nothing that keeps
+Pauses come straight from the compositor or the X server, so nothing that keeps
 the screen awake (caffeine, systemd-inhibit, a browser tab) can hide them.
 Only the app and the site's domain are stored: never titles, addresses or keys.
 """
@@ -51,8 +51,9 @@ def web_app(app):
     return m and m[1].removeprefix('www.')
 
 
-def query(path, page, ending):
-    """(same title, time, address) of the last visit with that title, or else with that ending."""
+def query(path, page, ending, start=False):
+    """(same title, time, address) of the last visit with that title, or else with that ending. With start,
+    of the longest title it starts with."""
     firefox = path.endswith('places.sqlite')
     table, when, epoch = ('moz_places', 'last_visit_date', 0) if firefox else ('urls', 'last_visit_time', 11644473600)
     with tempfile.TemporaryDirectory(dir=os.environ.get('XDG_RUNTIME_DIR')) as tmp:
@@ -63,9 +64,13 @@ def query(path, page, ending):
         else:                                  # the browser keeps it locked
             db = sqlite3.connect(f'file:{quote(path)}?immutable=1', uri=True)
         try:
-            for test, text in (('title = ?', page), ('substr(title, -length(?1)) = ?1', ending)):
+            tests = [('title = ?1', page), ('substr(title, -length(?1)) = ?1', ending)]
+            longest = ''
+            if start:
+                tests, longest = [("title > '' AND substr(?1, 1, length(title)) = title", page)], 'length(title) DESC, '
+            for test, text in tests:
                 row = text and db.execute(f"SELECT {when}, url FROM {table} WHERE {test} AND {when} IS NOT NULL "
-                                          f"AND url LIKE 'http%' ORDER BY {when} DESC LIMIT 1", (text,)).fetchone()
+                                          f"AND url LIKE 'http%' ORDER BY {longest}{when} DESC LIMIT 1", (text,)).fetchone()
                 if row:
                     return text is page, row[0] / 1e6 - epoch, row[1]
         finally:
@@ -79,6 +84,7 @@ def find_site(app, title, home=os.path.expanduser('~')):
         page = title.rpartition(' — ')[0]
     if not page:
         return None, 0
+    edge = browser(app) == 'edge'              # Page and 2 more pages - Profile 1 - Microsoft Edge, in your language
     ending = re.split(r'\s[-–—|·]\s', page)[-1]
     found = []
     for folder in BROWSERS[browser(app)]:
@@ -88,7 +94,7 @@ def find_site(app, title, home=os.path.expanduser('~')):
                 ('History', '*/History', '*/places.sqlite')):
             for path in glob.glob(os.path.join(home, place, pattern)):
                 try:
-                    found.append(query(path, page, ending if ending != page and len(ending) > 2 else None))
+                    found.append(query(path, page, ending if ending != page and len(ending) > 2 else None, edge))
                 except (sqlite3.Error, OSError):
                     pass                       # half-written: the next beat tries again
     found = [f for f in found if f]
@@ -176,12 +182,21 @@ class Recorder:
 
 # --- desktop -------------------------------------------------------------
 
+def pad(data, size=4):
+    return data + b'\0' * (-len(data) % size)
+
+
+def ended():
+    sys.exit('atdesk: the desktop session ended')
+
+
 class Wayland:
-    """The few messages needed to be told about pauses and locks."""
+    """The few messages needed to be told about pauses and locks, and on Sway and its like, about the windows."""
     EVENTS = {(6, 0): 'idle', (6, 1): 'active', (8, 0): 'locked', (8, 1): 'unlocked'}
 
     def __init__(self):
         self.sock, self.data = socket.socket(socket.AF_UNIX), b''
+        self.windows, self.count = {}, 0
         self.sock.connect(os.path.join(os.environ['XDG_RUNTIME_DIR'], os.environ.get('WAYLAND_DISPLAY', 'wayland-0')))
         self.send(1, 1, 2)                     # object 2: the registry, which lists what the compositor offers
         self.send(1, 0, 3)                     # object 3: called back when the list ends
@@ -200,10 +215,13 @@ class Wayland:
         if 'hyprland_lock_notifier_v1' in names:
             self.bind(names, 'hyprland_lock_notifier_v1', 7)
             self.send(7, 1, 8)
+        elif 'zwlr_foreign_toplevel_manager_v1' in names:
+            self.bind(names, 'zwlr_foreign_toplevel_manager_v1', 7)        # the next number free: it cannot skip any
+            self.front = '', '', None          # until it says which one is
 
     def bind(self, names, kind, obj):
         text = kind.encode() + b'\0'
-        self.send(2, 0, names[kind], struct.pack('=I', len(text)) + text + b'\0' * (-len(text) % 4), 1, obj)
+        self.send(2, 0, names[kind], struct.pack('=I', len(text)) + pad(text), 1, obj)
 
     def send(self, obj, op, *args):
         body = b''.join(a if isinstance(a, bytes) else struct.pack('=I', a) for a in args)
@@ -212,7 +230,7 @@ class Wayland:
     def read(self):
         chunk = self.sock.recv(65536)
         if not chunk:
-            sys.exit('atdesk: the desktop session ended')
+            ended()
         self.data += chunk
         while len(self.data) >= 8:
             obj, head = struct.unpack_from('=II', self.data)
@@ -223,8 +241,27 @@ class Wayland:
                 sys.exit(f'atdesk: Wayland error {body!r}')
             yield obj, head & 0xffff, body
 
+    def window(self, obj, op, body):
+        """One of the windows changed. Its number is used again when it closes, so each one gets its own."""
+        if obj == 7:
+            self.count += 1
+            self.windows[struct.unpack('=I', body)[0]] = {'app': '', 'title': '', 'front': False, 'id': self.count}
+        elif op in (0, 1):
+            text = body[4:3 + struct.unpack_from('=I', body)[0]].decode(errors='replace')
+            self.windows[obj]['app' if op else 'title'] = text
+        elif op == 4:                          # its state: a list where 2 is being in front
+            self.windows[obj]['front'] = 2 in struct.unpack(f'={len(body) // 4}I', body)[1:]
+        elif op == 6:
+            del self.windows[obj]
+            self.send(obj, 7)
+
     def hear(self, recorder, now):
-        for obj, op, _ in self.read():
+        windows = False
+        for obj, op, body in self.read():
+            if obj in self.windows or (obj, op) == (7, 0):
+                self.window(obj, op, body)
+                windows = True
+                continue
             event = self.EVENTS.get((obj, op))
             if event == 'idle':
                 recorder.leave('idle', now - IDLE)
@@ -232,6 +269,9 @@ class Wayland:
                 recorder.leave('locked', now)
             elif event:
                 recorder.back('idle' if event == 'active' else 'locked', now)
+        if windows:
+            front = next((w for w in self.windows.values() if w['front']), {'app': '', 'title': '', 'id': None})
+            recorder.focus(now, front['app'], front['title'], front['id'])
 
 
 class Hyprland:
@@ -251,7 +291,7 @@ class Hyprland:
     def changes(self):
         chunk = self.sock.recv(65536)
         if not chunk:
-            sys.exit('atdesk: the desktop session ended')
+            ended()
         *lines, self.data = (self.data + chunk).split(b'\n')
         for line in lines:
             kind, _, value = line.decode(errors='replace').partition('>>')
@@ -268,14 +308,215 @@ class Hyprland:
                 self.title = rest
             else:
                 continue
-            yield self.now()
+            yield self.front
 
-    def now(self):
+    @property
+    def front(self):
         return self.app, self.title, (self.window, self.closed[self.window])
 
     def hear(self, recorder, now):
         for window in self.changes():
             recorder.focus(now, *window)
+
+
+class KWin:
+    """The window in front on KDE: KWin runs a small script that tells it here, through D-Bus."""
+    SCRIPT = '''function tell() {
+    const w = workspace.activeWindow;
+    const about = w ? [w.resourceClass, w.caption, w.internalId].map(String) : ["", "", ""];
+    callDBus("%s", "/", "org.atdesk", "Window", ...about);
+}
+function follow(w) { w.captionChanged.connect(() => { if (w === workspace.activeWindow) tell(); }); }
+workspace.windowList().forEach(follow);
+workspace.windowAdded.connect(follow);
+workspace.windowActivated.connect(tell);
+tell();
+'''
+
+    def __init__(self):
+        run = os.environ['XDG_RUNTIME_DIR']
+        self.sock, self.data, self.count, self.front = socket.socket(socket.AF_UNIX), b'', 0, ('', '', None)
+        self.sock.connect(os.path.join(run, 'bus'))
+        self.sock.sendall(b'\0AUTH EXTERNAL ' + str(os.getuid()).encode().hex().encode() + b'\r\n')
+        if not self.sock.recv(4096).startswith(b'OK'):
+            sys.exit('atdesk: D-Bus did not let it in')
+        self.sock.sendall(b'BEGIN\r\n')
+        bus = 'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus'
+        kwin = 'org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting'
+        me, = self.texts(self.ask(*bus, 'Hello'))
+        self.kwin, = self.texts(self.ask(*bus, 'GetNameOwner', kwin[0]))
+        path = os.path.join(run, 'atdesk.js')
+        with open(path, 'w') as f:
+            f.write(self.SCRIPT % me)
+        self.ask(*kwin, 'unloadScript', 'atdesk')          # the one of the run before
+        self.ask(*kwin, 'loadScript', path, 'atdesk')
+        self.ask(*kwin, 'start')
+
+    @staticmethod
+    def texts(body):
+        found, at = [], 0
+        while at < len(body):
+            at += -at % 4
+            size = struct.unpack_from('<I', body, at)[0]
+            found.append(body[at + 4:at + 4 + size].decode())
+            at += size + 5
+        return found
+
+    def send(self, kind, fields, *texts):
+        def text(t):
+            return struct.pack('<I', len(t.encode())) + t.encode() + b'\0'
+        head = body = b''
+        for t in texts:
+            body = pad(body) + text(t)
+        if texts:
+            fields = [*fields, (8, 'g', len(texts))]       # how many texts it carries
+        for code, form, value in fields:
+            head = pad(head, 8) + bytes([code, 1]) + form.encode() + b'\0'
+            head += (text(value) if form in 'os' else struct.pack('<I', value) if form == 'u'
+                     else bytes([value]) + b's' * value + b'\0')
+        self.count += 1
+        self.sock.sendall(pad(struct.pack('<cBBBIII', b'l', kind, 0, 1, len(body), self.count, len(head)) + head, 8) + body)
+
+    def read(self):
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            ended()
+        self.data += chunk
+        while len(self.data) >= 16:
+            _, kind, _, _, size, count, fields = struct.unpack_from('<cBBBIII', self.data)
+            start = 16 + fields + -fields % 8
+            if len(self.data) < start + size:
+                break
+            head, body, self.data = self.data[16:start], self.data[start:start + size], self.data[start + size:]
+            if kind == 1 and b'org.atdesk\0' in head:
+                self.send(2, [(5, 'u', count), (6, 's', self.kwin)])
+                app, title, window = self.texts(body)
+                self.front = app, title, window or None
+            yield kind, body
+
+    def ask(self, to, path, interface, member, *texts):
+        self.send(1, [(1, 'o', path), (2, 's', interface), (3, 's', member), (6, 's', to)], *texts)
+        answer = None
+        while answer is None:
+            for kind, body in self.read():
+                if kind == 3:
+                    sys.exit(f'atdesk: KWin does not know {member}')
+                if kind == 2:
+                    answer = body
+        return answer
+
+    def hear(self, recorder, now):
+        for _ in self.read():
+            pass
+        recorder.focus(now, *self.front)
+
+
+class X11:
+    """The window in front and the pauses, asked to the X server. It tells the changes of window, but not the pauses."""
+    EVERY = 5
+
+    def __init__(self):
+        self.sock, self.data, self.count, self.stale = socket.socket(socket.AF_UNIX), b'', 0, False
+        self.front = '', '', None
+        number = re.search(r':(\d+)', os.environ['DISPLAY'])[1]
+        self.sock.connect('/tmp/.X11-unix/X' + number)
+        kind, key = self.cookie(number.encode())
+        order = b'l\0' if sys.byteorder == 'little' else b'B\0'
+        self.sock.sendall(struct.pack('=2s5H', order, 11, 0, len(kind), len(key), 0) + pad(pad(kind) + pad(key)))
+        welcome, _, _, _, size = struct.unpack('=BBHHH', self.take(8))
+        about = self.take(size * 4)
+        if welcome != 1:
+            sys.exit('atdesk: the X server did not let it in')
+        vendor, formats = struct.unpack_from('=H', about, 16)[0], about[21]
+        self.root = struct.unpack_from('=I', about, 32 + vendor + -vendor % 4 + 8 * formats)[0]
+        self.active, self.name = (struct.unpack('=I', self.named(16, name)[8:12])[0]
+                                  for name in (b'_NET_ACTIVE_WINDOW', b'_NET_WM_NAME'))
+        there, self.saver = self.named(98, b'MIT-SCREEN-SAVER')[8:10]
+        if not there:
+            sys.exit('atdesk: this X server does not offer MIT-SCREEN-SAVER, needed to detect pauses')
+        self.follow(self.root)
+        self.look()
+
+    @staticmethod
+    def cookie(number):
+        """What the X server asks for to let someone in: its kind and its value."""
+        try:
+            with open(os.environ.get('XAUTHORITY') or os.path.expanduser('~/.Xauthority'), 'rb') as f:
+                data = f.read()
+        except OSError:
+            return b'', b''
+        at = 0
+        while at < len(data):
+            parts, at = [], at + 2
+            for _ in range(4):                 # address, display, kind, value
+                size = struct.unpack_from('>H', data, at)[0]
+                parts.append(data[at + 2:at + 2 + size])
+                at += 2 + size
+            if parts[1] in (number, b'') and parts[2] == b'MIT-MAGIC-COOKIE-1':
+                return parts[2:]
+        return b'', b''
+
+    def take(self, size):
+        while len(self.data) < size:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                ended()
+            self.data += chunk
+        taken, self.data = self.data[:size], self.data[size:]
+        return taken
+
+    def packet(self):
+        head = self.take(32)
+        self.stale = self.stale or head[0] > 1             # not an answer or an error: something changed
+        return head + self.take(struct.unpack_from('=I', head, 4)[0] * 4 if head[0] in (1, 35) else 0)
+
+    def send(self, op, extra, body):
+        self.sock.sendall(struct.pack('=BBH', op, extra, 1 + len(body) // 4) + body)
+        self.count = self.count + 1 & 0xffff
+
+    def ask(self, op, extra, body):
+        self.send(op, extra, body)
+        while True:
+            answer = self.packet()
+            if answer[0] < 2 and struct.unpack_from('=H', answer, 2)[0] == self.count:
+                return answer if answer[0] else None       # an error: that window is gone
+
+    def named(self, op, name):
+        return self.ask(op, 0, struct.pack('=HH', len(name), 0) + pad(name))
+
+    def follow(self, window):
+        self.send(2, 0, struct.pack('=3I', window, 0x800, 0x400000))       # tell me when its properties change
+
+    def about(self, window, prop):
+        answer = self.ask(20, 0, struct.pack('=5I', window, prop, 0, 0, 1024))
+        return answer[32:32 + struct.unpack_from('=I', answer, 16)[0] * answer[1] // 8] if answer else b''
+
+    def look(self):
+        self.stale = True
+        while self.stale:
+            self.stale = False
+            window = struct.unpack('=I', self.about(self.root, self.active)[:4] or bytes(4))[0]
+            if window and window != self.front[2]:
+                self.follow(window)
+            app = self.about(window, 67).split(b'\0')[1:2] if window else []        # 67: WM_CLASS
+            title = self.about(window, self.name) if window else b''
+            self.front = b''.join(app).decode(errors='replace'), title.decode(errors='replace'), window or None
+            while self.data:
+                self.packet()
+
+    def hear(self, recorder, now):
+        self.look()                            # what was waiting is read on the way; check may have read it already
+        recorder.focus(now, *self.front)
+
+    def check(self, recorder, now):
+        idle = struct.unpack_from('=I', self.ask(self.saver, 1, struct.pack('=I', self.root)), 16)[0] / 1000
+        if idle >= IDLE:
+            recorder.leave('idle', now - idle)
+        else:
+            recorder.back('idle', now)
+        if self.stale:
+            self.look()
+            recorder.focus(now, *self.front)
 
 
 class Gnome:
@@ -300,7 +541,7 @@ class Gnome:
         for why in ('locked', 'silent'):
             recorder.back(why, now)
 
-    def missing(self, recorder, now):
+    def check(self, recorder, now):
         """Without the extension nobody would notice a pause, so nothing counts."""
         if now - self.heard > BEAT:
             recorder.leave('silent', self.heard)
@@ -327,23 +568,32 @@ def run():
         sys.exit('atdesk: already recording')
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     recorder = Recorder(db)
-    gnome = Gnome() if 'GNOME' in os.environ.get('XDG_CURRENT_DESKTOP', '') else None
-    # shortcut: apps only on Hyprland and GNOME, elsewhere just the time; add a class like Hyprland per desktop
-    sources = [gnome] if gnome else [Wayland()]
-    if 'HYPRLAND_INSTANCE_SIGNATURE' in os.environ:
-        sources.append(Hyprland())
-        recorder.focus(time.time(), *sources[-1].now())
-    if gnome:
+    desktop = os.environ.get('XDG_CURRENT_DESKTOP', '')
+    if 'GNOME' in desktop:
+        sources = [Gnome()]
         recorder.leave('silent', time.time())
+    elif 'WAYLAND_DISPLAY' in os.environ or 'DISPLAY' not in os.environ:
+        sources = [Wayland()]
+        if 'HYPRLAND_INSTANCE_SIGNATURE' in os.environ:
+            sources.append(Hyprland())
+        elif 'KDE' in desktop:
+            sources.append(KWin())
+    else:
+        sources = [X11()]
+    for source in sources:
+        if hasattr(source, 'front'):
+            recorder.focus(time.time(), *source.front)
+    asked = [s for s in sources if hasattr(s, 'check')]
+    every = min(getattr(s, 'EVERY', BEAT) for s in sources)
     recorder.open(time.time())
     recorder.tick(time.time())
     try:
         while True:
             wait = max(0, recorder.beat + BEAT - time.time())
-            ready = select.select([s.sock for s in sources], [], [], min(wait, BEAT))[0]
+            ready = select.select([s.sock for s in sources], [], [], min(wait, every))[0]
             now = time.time()
-            if gnome:
-                gnome.missing(recorder, now)
+            for source in asked:
+                source.check(recorder, now)
             if not 0 <= now - recorder.beat < BEAT:
                 recorder.tick(now)
             for source in sources:

@@ -21,7 +21,7 @@ using the keyboard or the mouse.
 
 ## Install
 
-Python 3.9 or later, on Hyprland or GNOME. [Where it works](#where-it-works).
+Python 3.9 or later, on Hyprland, GNOME, KDE, XFCE and others. [Where it works](#where-it-works).
 
 ```sh
 git clone https://github.com/gontorrs/atdesk
@@ -35,6 +35,10 @@ have a program with that name.
 
 On GNOME it also adds a small extension, because GNOME only tells its extensions which window
 is in front. Log out and in once so that it loads.
+
+Sway, labwc and Wayfire only start what you tell them, so there the installer gives you a line to add
+to what yours runs at the start: after `exec` in Sway's `config`, in labwc's `autostart`, or in
+`[autostart]` in `wayfire.ini`.
 
 To update, `git pull` and `./install.sh` again. To remove it, `./install.sh --uninstall`: your
 hours stay in `~/.local/share/atdesk` until you delete them.
@@ -96,16 +100,16 @@ terminal gets its colours back when you quit.
 Five minutes without touching the keyboard or the mouse is a pause, and it is taken off
 from your last input. So is the time the screen is locked or the computer suspended.
 
-On Hyprland pauses are asked for directly to the compositor (`ext-idle-notify-v1`), and on
-GNOME to its own idle monitor through the extension. This matters if you
+Pauses are asked for directly to the compositor (`ext-idle-notify-v1`) on Wayland, to the X
+server on X11, and on GNOME to its own idle monitor through the extension. This matters if you
 use a "caffeine" mode or anything that keeps the screen awake with `systemd-inhibit`:
 trackers that rely on hypridle's `on-timeout` command, such as
 [hyprhours](https://github.com/aliabuzarov/hyprhours) (as of December 2026), never hear
 about the pause, because hypridle skips the command while something inhibits it. On the
 machine `atdesk` was written on, hypridle had skipped 1065 of 1081.
 
-On Hyprland a video playing in front of you is not a pause, if the player tells the compositor.
-On GNOME it is: five minutes of film without touching anything do not count.
+On Wayland a video playing in front of you is not a pause, if the player tells the compositor.
+On GNOME and on X11 it is: five minutes of film without touching anything do not count.
 
 ## Sites
 
@@ -120,12 +124,17 @@ until you open the first page in it.
 
 | Browser | |
 |---|---|
-| Brave, Chromium, Firefox, Zen | Tested with the real browser |
-| Chrome | Tested with the real browser |
-| Opera | Tested with a history in its format |
-| Vivaldi, Edge, LibreWolf | Same formats, not tested |
-| Firefox from Snap | Tested with the real browser |
-| Other browsers from Snap or Flatpak | Should, not tested |
+| Brave | Tested |
+| Chrome | Tested |
+| Chromium | Tested |
+| Edge | Tested |
+| Firefox | Tested |
+| LibreWolf | Tested |
+| Opera | Tested |
+| Vivaldi | Tested |
+| Zen | Tested |
+| From Snap: Chromium, Firefox | Tested |
+| From Flatpak: Brave, Firefox, LibreWolf | Tested |
 
 Installed web apps (WhatsApp, ChatGPT...) are recognised by their window.
 
@@ -138,16 +147,26 @@ sent anywhere.
 ## Where it works
 
 Python 3.9 or later, nothing else to install. On GNOME, version 46 to 50 (from Ubuntu 24.04 and
-Debian 13 on).
+Debian 13 on). The window in front comes from the compositor itself on Hyprland, Sway and its
+like, from a small script inside KWin on KDE, from the extension on GNOME and from the X server on X11.
 
 | Desktop | Time | Apps and sites |
 |---|---|---|
-| Hyprland (Arch, Omarchy 4.6) | Yes | Yes |
-| GNOME 50 on Wayland (Ubuntu 26.04) | Yes | Yes |
-| GNOME 48 on X11 (Debian 13) | Yes | Yes |
-| GNOME 46, 47 and 49 | Should, not tested | Should, not tested |
-| Other Wayland desktops with `ext-idle-notify-v1` | Should, not tested | Not yet |
-| Other desktops on X11 | No | No |
+| Hyprland (Arch, Omarchy 4.6) | Tested | Tested |
+| KDE Plasma 6 on Wayland and X11 (Debian 13) | Tested | Tested |
+| Sway (Debian 13) | Tested | Tested |
+| labwc (Debian 13) | Tested | Tested |
+| Wayfire (Debian 13) | Tested | Tested |
+| GNOME 50 on Wayland (Ubuntu 26.04) | Tested | Tested |
+| GNOME 49 on Wayland (Fedora 43) | Tested | Tested |
+| GNOME 48 on X11 (Debian 13) | Tested | Tested |
+| GNOME 47 on Wayland (Fedora 41) | Tested | Tested |
+| GNOME 46 on Wayland (Ubuntu 24.04) | Tested | Tested |
+| XFCE on X11 (Debian 13) | Tested | Tested |
+| Cinnamon on X11 (Debian 13) | Tested | Tested |
+| MATE on X11 (Debian 13) | Tested | Tested |
+| LXQt on X11 (Debian 13) | Tested | Tested |
+| i3 on X11 (Debian 13) | Tested | Tested |
 
 ## Files
 
@@ -165,7 +184,7 @@ atdesk has been tested here.
 
 | | Atdesk | [ActivityWatch](https://github.com/ActivityWatch/activitywatch) | [Hyprhours](https://github.com/aliabuzarov/hyprhours) | [Mono](https://github.com/xonoxc/mono) | [GNOME's Screen Time](https://help.gnome.org/gnome-help/shell-wellbeing.html) |
 |---|---|---|---|---|---|
-| Runs on | Hyprland, GNOME | Linux, Windows, macOS, Android | Hyprland | Hyprland, Sway, KDE | GNOME |
+| Runs on | Hyprland, GNOME, KDE, Sway, XFCE and others | Linux, Windows, macOS, Android | Hyprland | Hyprland, Sway, KDE | GNOME |
 | You see it in | The terminal | A web page | The terminal, a web page, Waybar | The terminal | The system settings |
 | Apps | Yes | Yes | Yes | Yes | No |
 | Sites | Yes, with nothing to install in the browser | Yes, with an extension in each browser | Yes, by the title of the window | Not mentioned | No |
@@ -178,7 +197,7 @@ atdesk has been tested here.
 What you get here:
 
 - Hours in front of the computer, not hours switched on, even with a "caffeine" mode.
-- The sites of eight browsers without an extension, and never the page of a private window.
+- The sites of nine browsers without an extension, and never the page of a private window.
 - No titles or addresses stored, no server and no open port.
 - Day, week and month in one command, and nothing to install but Python.
 
@@ -187,5 +206,4 @@ What you give up, and where to find it:
 - Several computers and phones, categories or editor plugins: ActivityWatch. On Wayland, with
   [awatcher](https://github.com/2e3s/awatcher).
 - Categories, a Waybar icon and focus sessions on Hyprland: hyprhours.
-- Apps on Sway or KDE: mono.
 - A daily limit or reminders to take a break: GNOME's own.

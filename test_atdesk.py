@@ -3,6 +3,9 @@
 import os, re, socket, sqlite3, tempfile
 from datetime import date, datetime, timedelta
 from itertools import product
+from threading import Thread
+from types import SimpleNamespace
+from unittest.mock import patch
 import atdesk as u, watch as w
 
 T = int(datetime(2026, 11, 10, 10).timestamp())
@@ -91,7 +94,7 @@ with tempfile.TemporaryDirectory() as run:
         g.hear(r, T + minute * 60)
 
     r.leave('silent', T)
-    g.missing(r, T + 60)
+    g.check(r, T + 60)
     r.open(T + 60)
     assert r.rows() == []
     tell(2)
@@ -101,10 +104,10 @@ with tempfile.TemporaryDirectory() as run:
     tell(20, app='code', idle=1)
     tell(25, locked=True)
     tell(30)
-    g.missing(r, T + 30.9 * 60)
+    g.check(r, T + 30.9 * 60)
     assert r.rows() == [(2, 10, 'kitty', None), (20, 25, 'code', None), (30, 30, 'kitty', None)], r.rows()
     r.at(32)
-    g.missing(r, T + 32 * 60)                  # the extension is gone
+    g.check(r, T + 32 * 60)                  # the extension is gone
     assert not r.row and 'silent' in r.off, r.rows()
     tell(40)
     tell(46, locked=True, idle=310)            # GNOME locks by itself before saying that nobody is there
@@ -119,6 +122,93 @@ far.sendall(b'activewindow>>brave-browser,One, two\nactivewindowv2>>a1\nwindowti
 assert list(h.changes()) == [('brave-browser', 'One, two', ('a1', 0)), ('brave-browser', 'Three', ('a1', 0)),
                              ('brave-browser', 'Four', ('a1', 1))]
 
+# Sway and its like: the window in front among all of them, also when a number is used again
+def told(source):
+    seen = []
+    source.hear(SimpleNamespace(focus=lambda t, *window: seen.append(window)), T)
+    return seen
+
+
+pack = w.struct.pack
+wl, (wl.sock, far) = object.__new__(w.Wayland), socket.socketpair()
+wl.data, wl.windows, wl.count = b'', {}, 0
+
+
+def event(obj, op, body):
+    far.sendall(pack('=II', obj, len(body) + 8 << 16 | op) + body)
+
+
+def text(t):
+    return pack('=I', len(t.encode()) + 1) + w.pad(t.encode() + b'\0')
+
+
+A, B, front, behind = 0xff000000, 0xff000001, pack('=III', 8, 0, 2), pack('=II', 4, 0)
+for x, app in (A, 'firefox'), (B, 'foot'):
+    event(7, 0, pack('=I', x)), event(x, 0, text(app + ' título')), event(x, 1, text(app)), event(x, 5, b'')
+event(A, 4, front)
+assert told(wl) == [('firefox', 'firefox título', 1)]
+event(A, 4, behind), event(B, 4, front)
+assert told(wl) == [('foot', 'foot título', 2)]
+event(B, 6, b'')
+assert told(wl) == [('', '', None)] and far.recv(99) == pack('=II', B, 8 << 16 | 7)
+event(7, 0, pack('=I', B)), event(B, 1, text('foot')), event(B, 4, front)
+assert told(wl) == [('foot', '', 3)]
+
+# KDE: its script calls us through D-Bus, and gets an answer
+kw, kde = object.__new__(w.KWin), object.__new__(w.KWin)
+kw.sock, kde.sock = socket.socketpair()
+for k in kw, kde:
+    k.data, k.count, k.kwin, k.front = b'', 0, ':1.7', ('', '', None)
+kde.send(1, [(1, 'o', '/'), (2, 's', 'org.atdesk'), (3, 's', 'Window'), (6, 's', ':1.9')], 'firefox', 'Añil — Mozilla Firefox', '{a}')
+kde.send(4, [(1, 'o', '/'), (2, 's', 'org.other'), (3, 's', 'Noise')], 'x')
+assert told(kw) == [('firefox', 'Añil — Mozilla Firefox', '{a}')]
+assert [kind for kind, _ in kde.read()] == [2]
+
+# X11: a change in the middle of the answers makes it look again; the pauses have to be asked for
+x, (x.sock, far) = object.__new__(w.X11), socket.socketpair()
+x.data, x.count, x.stale, x.front, x.root, x.active, x.name, x.saver = b'', 0, False, ('', '', None), 1, 2, 3, 140
+titles, idle = ['Uno', 'Añil'], [240, 330, 390, 2]
+changed = pack('=BBHIIIB15x', 28, 0, 0, 1, 2, 0, 0)
+
+
+def x_server():
+    n = 0
+    while head := far.recv(4):
+        n, (op, _, size) = n + 1, w.struct.unpack('=BBH', head)
+        prop = w.struct.unpack_from('=II', far.recv(size * 4 - 4).ljust(8))[1]
+        if op == 20:
+            value = {2: pack('=I', 77), 67: b'navigator\0Firefox\0'}.get(prop) or titles[0].encode()
+            if prop == 3 and len(titles) > 1:
+                titles.pop(0)
+                far.sendall(changed)
+            far.sendall(pack('=BBHIIII12x', 1, 32 if prop == 2 else 8, n, (len(value) + 3) // 4, 0, 0,
+                             len(value) // (4 if prop == 2 else 1)) + w.pad(value))
+        elif op == 140:
+            far.sendall(pack('=BBHIIII12x', 1, 0, n, 0, 0, 0, idle.pop(0) * 1000))
+
+
+Thread(target=x_server, daemon=True).start()
+x.sock.settimeout(5)
+far.sendall(changed)
+assert told(x) == [('Firefox', 'Añil', 77)]
+assert told(x) == [('Firefox', 'Añil', 77)]        # with nothing waiting it does not hang
+r = recorder()
+r.open(T)
+for minute in 4, 6, 7, 8:
+    x.check(r, T + minute * 60)
+r.close(T + 9 * 60)
+assert r.rows() == [(0, 0, None, None), (8, 9, None, None)], r.rows()        # the pause starts 30 seconds after the start
+with tempfile.NamedTemporaryFile() as f:
+    for number, key in (b'1', b'other'), (b'0', b'good'):
+        for part in (b'\1\0', b'pc'), (b'', number), (b'', b'MIT-MAGIC-COOKIE-1'), (b'', key):
+            f.write(part[0] + pack('>H', len(part[1])) + part[1])
+    f.flush()
+    with patch.dict(os.environ, XAUTHORITY=f.name):
+        assert x.cookie(b'0') == [b'MIT-MAGIC-COOKIE-1', b'good'] and x.cookie(b'5') == (b'', b'')
+for s in (wl, kw, kde, x):
+    s.sock.close()
+far.close()
+
 # the site behind a title, from each kind of history
 assert [w.browser(a) for a in ('brave-browser', 'google-chrome', 'Opera', 'org.mozilla.firefox', 'app.zen_browser.zen',
                                'zenity', 'kitty', '', None)] == ['brave', 'chrome', 'opera', 'firefox', 'zen'] + [None] * 4
@@ -129,6 +219,7 @@ with tempfile.TemporaryDirectory() as home:
             ('.config/google-chrome/Profile 1/History', 'urls', 'last_visit_time', True),
             ('.config/opera/History', 'urls', 'last_visit_time', False),
             ('.var/app/com.vivaldi.Vivaldi/config/vivaldi/Default/History', 'urls', 'last_visit_time', False),
+            ('.config/microsoft-edge/Default/History', 'urls', 'last_visit_time', False),
             ('snap/firefox/common/.mozilla/firefox/ab.default/places.sqlite', 'moz_places', 'last_visit_date', True)):
         path = os.path.join(home, folder)
         os.makedirs(os.path.dirname(path))
@@ -140,7 +231,7 @@ with tempfile.TemporaryDirectory() as home:
         db.executemany(f'INSERT INTO {table} VALUES (?, ?, ?)', [
             ('https://old.example.org/', 'My notes', 1), ('https://www.notes.example/x', 'My notes', 9),
             ('https://www.youtube.com/watch', 'A song - YouTube', 5), ('chrome://settings', 'Settings', 7),
-            ('https://100pc.example/', '100% off', 4)])
+            ('https://100pc.example/', '100% off', 4), ('https://my.example/', 'My', 12), ('https://none.example/', '', 13)])
         if not wal:
             db.execute('BEGIN EXCLUSIVE')      # like an open browser
             keep.append(db)
@@ -155,7 +246,10 @@ with tempfile.TemporaryDirectory() as home:
         # the time of the visit is only given for that very page, in seconds since 1970
         assert w.find_site(app, 'My notes' + end, home)[1] == 9 / 1e6 - (0 if app == 'firefox' else 11644473600)
         assert w.find_site(app, 'Never seen before - YouTube' + end, home)[1] == 0
-    assert w.find_site('microsoft-edge', 'My notes - Microsoft Edge', home) == w.find_site('firefox', 'Zen', home) == (None, 0)
+    for title, site in (('My notes - Profile 1', 'notes.example'), ('My notes y 2 páginas más - Personal', 'notes.example'),
+                        ('My - Profile 1', 'my.example'), ('Private - [InPrivate]', None)):
+        assert w.find_site('microsoft-edge', title + ' - Microsoft\u200b Edge', home)[0] == site, title
+    assert w.find_site('librewolf', 'My notes — LibreWolf', home) == w.find_site('firefox', 'Zen', home) == (None, 0)
 
 # spans of different apps are one stretch of time, and past time without an app is kept
 db = w.prepare(sqlite3.connect(':memory:'))

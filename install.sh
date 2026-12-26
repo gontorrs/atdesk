@@ -8,6 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 bin="$HOME/.local/bin"
 unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/atdesk.service"
 data="${XDG_DATA_HOME:-$HOME/.local/share}/atdesk"
+login="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/atdesk.desktop"
 extension=atdesk@gontorrs.github.com
 extensions="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
 case ${XDG_CURRENT_DESKTOP:-} in *GNOME*) gnome=yes ;; *) gnome= ;; esac
@@ -22,7 +23,7 @@ if [ "${1:-}" = --uninstall ]; then
     for name in atdesk usage; do
         if ours "$bin/$name"; then rm "$bin/$name"; fi
     done
-    rm -f "$unit"
+    rm -f "$unit" "$login"
     if [ -L "$extensions/$extension" ]; then
         gnome-extensions disable "$extension" 2>/dev/null || true
         rm "$extensions/$extension"
@@ -65,6 +66,11 @@ if sys.argv[1] not in names:
 PY
 fi
 systemctl --user daemon-reload
+screen="WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP"
+if ! systemctl --user show-environment | grep -qE '^(WAYLAND_)?DISPLAY='; then
+    # shellcheck disable=SC2086 # a list
+    systemctl --user import-environment $screen 2>/dev/null || true      # some desktops, like Wayfire, leave it to you
+fi
 systemctl --user enable atdesk.service 2>/dev/null
 systemctl --user restart atdesk.service || true
 
@@ -74,8 +80,22 @@ if ! systemctl --user -q is-active atdesk.service; then
     journalctl --user -u atdesk.service -n 3 -o cat --no-pager >&2 || true
     exit 1
 fi
-systemctl --user -q is-active graphical-session.target ||
-    echo "Careful: this desktop does not tell systemd when the session starts, so start it at login with: systemctl --user start atdesk"
+if ! systemctl --user -q is-active graphical-session.target; then
+    # this desktop does not tell systemd when the session starts, but most of them open what is in this folder
+    mkdir -p "$(dirname "$login")"
+    cat > "$login" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=atdesk
+Exec=systemctl --user start atdesk.service
+NoDisplay=true
+EOF
+    case ${XDG_CURRENT_DESKTOP:-} in
+        *XFCE* | *MATE* | *Cinnamon* | *LXQt*) ;;
+        *) echo "Careful: if it does not start at login, add this to what your desktop runs at the start:"
+           echo "  systemctl --user import-environment $screen && systemctl --user start atdesk" ;;
+    esac
+fi
 case ":$PATH:" in
     *":$bin:"*) ;;
     *) if grep -qs '\.local/bin' "$HOME/.profile"; then     # Ubuntu and Debian add it at login, once it exists
